@@ -45,7 +45,7 @@ make test SUITE=benchmarks CORES="v1.0 work" # compare core versions
 make run PROG=dotprod                        # one program, by name or path
 make run PROG=x.s REF=spike                  # ... compared with Spike instead of the ISS (needed for CSRs/traps)
 make wave PROG=hazard1                       # ... and open GTKWave
-make test SUITE=benchmarks ARGS=--profile    # where the cycles go
+make test SUITE=benchmarks                   # metric tables: speed-ups, instruction mix, lost cycles (also .csv)
 make test SUITE=benchmarks_large             # larger inputs, several minutes, not part of `all`
 ```
 

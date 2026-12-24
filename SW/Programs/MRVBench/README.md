@@ -23,9 +23,8 @@ There is no hardware multiplier, so multiplications are calls to the software ro
 From the repo root:
 
 ```bash
-make test SUITE=benchmarks                              # small sizes
-make test SUITE=benchmarks CORES="v1.0 v1.2 v1.3"       # compare core versions
-make test SUITE=benchmarks ARGS=--profile               # where the cycles go
+make test SUITE=benchmarks                              # small sizes, with tables of metrics
+make test SUITE=benchmarks CORES="v1.0 v1.2 v1.3"       # compare core versions, with speed-ups
 make test SUITE=benchmarks_large                        # large sizes, several minutes
 make run PROG=quicksort                                 # one program, same settings as the suite
 ```
@@ -46,4 +45,21 @@ Files matching `*.c` in this folder join the suites automatically.
 
 ## Results
 
-@RESULTS@
+Cycles in the timed regions, small sizes, memory latency 2, GCC 13.2. The last column compares v1.3 with v1.2.
+
+| Program | v1.0 | v1.1 | v1.2 | v1.3 | Speed-up |
+|---|---|---|---|---|---|
+| `conv2d` | 164,473 | 64,526 | 64,526 | 39,585 | 1.63x |
+| `crc32` | 171,426 | 50,474 | 50,474 | 29,732 | 1.70x |
+| `dotprod` | 20,389 | 8,823 | 8,823 | 4,608 | 1.91x |
+| `fib` | 57,665 | 22,093 | 22,093 | 12,325 | 1.79x |
+| `listwalk` | 19,804 | 10,357 | 10,357 | 5,207 | 1.99x |
+| `matmul` | 205,137 | 89,159 | 89,159 | 45,884 | 1.94x |
+| `memcpy` | 11,337 | 4,884 | 4,884 | 2,321 | 2.10x |
+| `memsweep` | 103,227 | 32,328 | 32,328 | 18,495 | 1.75x |
+| `quicksort` | 88,606 | 29,553 | 29,553 | 19,707 | 1.50x |
+| `strings` | 102,782 | 43,139 | 43,139 | 24,548 | 1.76x |
+| `vadd` | 18,265 | 6,422 | 6,422 | 3,603 | 1.78x |
+| **Average (geomean)** | | | | | **1.80x** |
+
+v1.1 and v1.2 take the same time because v1.2 only added CSRs and traps. Compared with v1.0, v1.3 is 4.65x faster on average.

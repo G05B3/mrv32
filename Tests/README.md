@@ -21,8 +21,7 @@ It exits with 1 if anything fails.
 
 Two options for performance work (pass them with `ARGS="..."` when using make):
 
-- `--profile` shows where the cycles go: load and store stalls, load-use stalls, and refetching after
-  branches, jumps and traps.
+- `--profile` shows the instruction mix and where the cycles go for every program (see Benchmarks).
 - `--mem-latency N` changes the memory read latency (default 2). Results must stay correct for any N.
 
 A suite picks its reference (`reference:`), and `--ref spike` / `REF=spike` overrides it:
@@ -73,13 +72,24 @@ the rules for adding one.
 
 ```bash
 make test SUITE=benchmarks CORES="v1.2 v1.3"            # small sizes, also part of `all`
-make test SUITE=benchmarks_large ARGS="-c work --profile"   # large sizes, several minutes
+make test SUITE=benchmarks_large                        # large sizes, several minutes
 make run PROG=quicksort                                 # one benchmark
 ```
 
-Programs mark their kernel with `bench_start(id)` and `bench_stop()`. For those programs, CPI, cycles
-and `--profile` cover only the marked regions; `result.json` also has the whole program (`total`) and
-each region. With several cores, the report adds the speed-up over the first one.
+Programs mark their kernel with `bench_start(id)` and `bench_stop()`. For those programs, all metrics
+cover only the marked regions; `result.json` also has the whole program (`total`) and each region.
+
+Every run prints instructions, cycles and CPI. For programs with marked regions it adds these tables:
+
+- **Speed-up** over the first core given, with the average (geometric mean) in the last row. Only with
+  several cores.
+- **Cycles in each region**, for programs that have several.
+- **Instruction mix**: loads, stores, branches, jumps, and how many of the branches are taken. It depends
+  on the program, not on the core.
+- **Where the cycles go**: working (one cycle per instruction), load and store stalls, load-use stalls, and
+  refetching. Also the average cycles lost per load and per taken branch or jump. v1.1 and later.
+
+`ARGS=--profile` shows the last two for every program, not only those with marked regions.
 
 ## Results
 
@@ -87,6 +97,7 @@ Everything goes to `build/` (ignored by git, removed by `make clean`):
 
 - `build/runs/<test>/<core>-<hash>/`: ELF, hex, both logs, console output, `result.json`, optional `wave.vcd`
 - `build/reports/<time>-<targets>.json`: all results of one invocation
+- `build/reports/<time>-<targets>.csv`: the same metrics as a table, one row per program and core, plus one per region
 
 The hash covers what can change the simulation: program image, RTL, testbench, reference, Icarus
 version, memory latency and instruction limit. Same hash, same experiment. Git commit, date and compiler version are stored in

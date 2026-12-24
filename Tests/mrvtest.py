@@ -15,7 +15,7 @@ Every run is stored in build/runs/<test>/<core>-<hash>/. The hash covers everyth
 can change the result: program image, RTL, testbench, reference and run settings.
 Exits with 1 if anything fails. See Tests/README.md for the suite format.
 """
-import argparse, concurrent.futures as cf, datetime, glob, hashlib, json, os, re
+import argparse, concurrent.futures as cf, csv, datetime, glob, hashlib, json, math, os, re
 import shutil, subprocess, sys, threading
 from pathlib import Path
 
@@ -377,6 +377,37 @@ def make_stats(values, profile):
     return stats
 
 
+BENCH_MARK = "mem4[10000030]="
+OPCODES = {0x03: "loads", 0x23: "stores", 0x63: "branches", 0x6F: "jumps", 0x67: "jumps"}
+
+
+def instruction_mix(log, hexfile, timed):
+    """Count the retired instructions by type, in the timed regions only if there are any."""
+    memory, addr = {}, 0
+    for word in hexfile.read_text().split():
+        if word[0] == "@":
+            addr = int(word[1:], 16)
+        else:
+            memory[addr] = int(word, 16)
+            addr += 1
+    mix = dict.fromkeys(("loads", "stores", "branches", "jumps", "other", "taken"), 0)
+    active, previous, kind = not timed, None, None
+    with open(log) as f:
+        for line in f:
+            if line.startswith("END"):
+                break
+            pc = int(line[:8], 16)
+            if previous is not None and kind == "branches" and pc != previous + 4:
+                mix["taken"] += 1
+            kind = OPCODES.get(memory.get(pc, 0) & 0x7F, "other")
+            previous = pc if active else None
+            if active:
+                mix[kind] += 1
+            if timed and BENCH_MARK in line:  # the closing marker belongs to the region
+                active = int(line.split("=")[1], 16) != 0
+    return mix
+
+
 def run_one(test, core, refs, args, git):
     kind = test["reference"]
     ref = refs[kind]
@@ -414,6 +445,7 @@ def run_one(test, core, refs, args, git):
                 stats = make_stats([sum(int(g[i]) for g in regions) for i in range(1, 6)], core["profile"])
                 stats["total"] = total
                 stats["regions"] = [{"id": int(g[0]), **make_stats(g[1:], core["profile"])} for g in regions]
+            stats["mix"] = instruction_mix(d / "rtl.log", d / "prog.hex", bool(regions))
         detail = compare(None if kind == "none" else d / "ref.log", d / "rtl.log", test["expect"], kind == "spike")
         status = "FAIL" if detail else "PASS"
         if xfail:
@@ -447,47 +479,104 @@ def provenance():
 BAD = {"FAIL", "ERROR", "XPASS"}
 
 
+def table(title, header, rows):
+    """Print rows of text: first column left-aligned, the others right-aligned."""
+    widths = [max(len(str(r[i])) for r in [header, *rows]) for i in range(len(header))]
+    print(f"\n{title}" if title else "")
+    for r in [header, ["-" * w for w in widths], *rows]:
+        print("  ".join(str(x).ljust(w) if i == 0 else str(x).rjust(w) for i, (x, w) in enumerate(zip(r, widths))))
+
+
+def ratio(a, b, fmt="{:.2f}"):
+    return fmt.format(a / b) if b else "-"
+
+
+def percent(a, b):
+    return ratio(100 * a, b, "{:.0f}%")
+
+
+def metric_tables(by_test, cores, profile):
+    timed = {t: row for t, row in by_test.items() if any("regions" in r for r in row.values())}
+
+    if timed and len(cores) > 1:
+        rows, gains = [], {c: [] for c in cores[1:]}
+        for t, row in timed.items():
+            cycles = [row.get(c, {}).get("cycles") for c in cores]
+            cells = [f"{n:,}" if n else "-" for n in cycles]
+            for c, n in zip(cores[1:], cycles[1:]):
+                if n and cycles[0]:
+                    gains[c].append(cycles[0] / n)
+                cells.append(f"{cycles[0] / n:.2f}x" if n and cycles[0] else "-")
+            rows.append([t, *cells])
+        means = [f"{math.exp(sum(map(math.log, g)) / len(g)):.2f}x" if g else "-" for g in gains.values()]
+        rows.append(["average (geomean)", *[""] * len(cores), *means])
+        table(f"Speed-up over {cores[0]} (cycles, timed regions)",
+              ["", *cores, *[f"{c} gain" for c in cores[1:]]], rows)
+
+    regions = []
+    for t, row in timed.items():
+        ids = next(([g["id"] for g in r["regions"]] for r in row.values() if "regions" in r), [])
+        if len(ids) > 1:
+            for i, n in enumerate(ids):
+                found = [row.get(c, {}).get("regions", []) for c in cores]
+                regions.append([f"{t} [{n}]", *[f"{g[i]['cycles']:,}" if i < len(g) else "-" for g in found]])
+    if regions:
+        table("Cycles in each timed region, for programs with several", ["", *cores], regions)
+
+    # --profile extends the last two tables to every program
+    shown = by_test if profile else timed
+    rows = []
+    for t, row in shown.items():
+        r = next((r for r in row.values() if "mix" in r), None)
+        if r:
+            m = r["mix"]
+            rows.append([t, f"{r['instret']:,}", *[percent(m[k], r["instret"]) for k in
+                         ("loads", "stores", "branches", "jumps", "other")], percent(m["taken"], m["branches"])])
+    if rows:
+        table("Instruction mix (% of instructions; last column: % of branches that are taken)",
+              ["", "instrs", "loads", "stores", "branches", "jumps", "other", "taken"], rows)
+
+    rows = []
+    for t, row in shown.items():
+        for c in cores:
+            r = row.get(c, {})
+            if "lost" in r and "mix" in r:
+                lost, m = r["lost"], r["mix"]
+                rows.append([t, c, f"{r['cycles']:,}", *[percent(n, r["cycles"]) for n in
+                             (r["instret"], lost["load"], lost["store"], lost["load_use"], lost["refetch"])],
+                             ratio(lost["load"], m["loads"]), ratio(lost["refetch"], m["taken"] + m["jumps"])])
+    if rows:
+        table("Where the cycles go (% of cycles), and average cycles lost per load and per taken branch or jump\n"
+              "(refetch = fetching again after branches, jumps and traps, including mispredictions)",
+              ["", "core", "cycles", "working", "load", "store", "load-use", "refetch", "per load", "per jump"], rows)
+
+
+def write_csv(path, results):
+    lost, mix = ("load", "store", "load_use", "refetch"), ("loads", "stores", "branches", "taken", "jumps", "other")
+    with open(path, "w", newline="") as f:
+        w = csv.writer(f)
+        w.writerow(["test", "core", "status", "region", "instret", "cycles", "cpi",
+                    *[f"lost_{k}" for k in lost], *[f"n_{k}" for k in mix]])
+        for r in results:
+            for region, s in [("all", r), *[(g["id"], g) for g in r.get("regions", [])]]:
+                w.writerow([r["test"], r["core"], r["status"], region,
+                            *[s.get(k, "") for k in ("instret", "cycles", "cpi")],
+                            *[s.get("lost", {}).get(k, "") for k in lost], *[s.get("mix", {}).get(k, "") for k in mix]])
+
+
 def report(results, cores, label, verbose, profile):
     by_test = {}
     for r in results:
         by_test.setdefault(r["test"], {})[r["core"]] = r
-    width = max(len(t) for t in by_test)
-    print(f"\n{'':{width}}" + "".join(f"  {c:>18}" for c in cores))
+
+    rows = []
     for t, row in by_test.items():
-        cells = []
         for c in cores:
-            r = row.get(c)
-            if r is None:
-                cells.append("skipped")
-                continue
-            cells.append(f"{r['status']:<5} " + (f"CPI {r['cpi']:>5.2f}" if "cpi" in r else ""))
-        print(f"{t:{width}}" + "".join(f"  {x:>18}" for x in cells))
-
-    timed = {t: row for t, row in by_test.items() if any("regions" in r for r in row.values())}
-    if timed:
-        print("\nTimed regions, in cycles" + (f" (speed-up over {cores[0]})" if len(cores) > 1 else ""))
-        for t, row in timed.items():
-            base, cells = row.get(cores[0], {}).get("cycles"), []
-            for c in cores:
-                n = row.get(c, {}).get("cycles")
-                gain = f" ({base / n:.2f}x)" if n and base and c != cores[0] else ""
-                cells.append(f"{n}{gain}" if n else "-")
-            print(f"{t:{width}}" + "".join(f"  {x:>18}" for x in cells))
-        for t, row in timed.items():
-            for c, r in row.items():
-                if len(r.get("regions", [])) > 1:
-                    print(f"  {t} on {c}, cycles per region: " +
-                          ", ".join(f"{g['id']}: {g['cycles']}" for g in r["regions"]))
-
-    if profile:
-        print("\nWhere the cycles go (% of all cycles; refetch = after branches, jumps and traps)")
-        print(f"{'':{width}}  {'core':<8}{'cycles':>9}{'instrs':>9}{'load':>8}{'store':>8}{'load-use':>10}{'refetch':>9}")
-        for r in results:
-            if "lost" in r:
-                pct = lambda n: f"{100 * n / r['cycles']:.0f}%"
-                lost = r["lost"]
-                print(f"{r['test']:{width}}  {r['core']:<8}{r['cycles']:>9}{pct(r['instret']):>9}{pct(lost['load']):>8}"
-                      f"{pct(lost['store']):>8}{pct(lost['load_use']):>10}{pct(lost['refetch']):>9}")
+            r = row.get(c, {"status": "skipped"})
+            numbers = [f"{r['instret']:,}", f"{r['cycles']:,}", f"{r['cpi']:.2f}"] if "cpi" in r else ["-"] * 3
+            rows.append([t, c, r["status"], *numbers])
+    table("", ["", "core", "result", "instrs", "cycles", "CPI"], rows)
+    metric_tables(by_test, cores, profile)
 
     shown = BAD | ({"XFAIL"} if verbose else set())
     for r in results:
@@ -502,7 +591,8 @@ def report(results, cores, label, verbose, profile):
     out = BUILD / "reports" / f"{stamp}-{re.sub(r'[^A-Za-z0-9_.-]+', '_', label)}.json"
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps({"targets": label, "counts": counts, "results": results}, indent=2) + "\n")
-    print("\n" + ", ".join(f"{n} {s}" for s, n in sorted(counts.items())) + f"   report: {rel(out)}")
+    write_csv(out.with_suffix(".csv"), results)
+    print("\n" + ", ".join(f"{n} {s}" for s, n in sorted(counts.items())) + f"   report: {rel(out)} (and .csv)")
 
 
 def main():
@@ -516,7 +606,7 @@ def main():
     ap.add_argument("-n", "--max-instrs", type=int, help="override the instruction limit")
     ap.add_argument("-j", "--jobs", type=int, default=max(1, (os.cpu_count() or 2) - 1))
     ap.add_argument("-v", "--verbose", action="store_true", help="also explain expected failures")
-    ap.add_argument("--profile", action="store_true", help="show where the cycles go (v1.1 and later)")
+    ap.add_argument("--profile", action="store_true", help="show the instruction mix and where the cycles go for every program, not only MRVBench")
     ap.add_argument("--mem-latency", type=int, default=2, metavar="N", help="memory read latency (default: 2)")
     ap.add_argument("--vcd", action="store_true", help="write wave.vcd in each run folder")
     ap.add_argument("--wave", action="store_true", help="like --vcd, then open GTKWave (single run only)")

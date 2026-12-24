@@ -257,7 +257,7 @@ CPI measured with the first version of MRVBench (three programs, whole-program C
 | `print1` | 8.75 | 3.62 | 2.07 |
 | `print2` | 8.92 | 3.63 | 2.18 |
 
-Loads are now the largest remaining cost. `make test SUITE=benchmarks ARGS=--profile` shows the breakdown.
+In the current suite (compiled with `-O2`), v1.3 is 1.80x faster than v1.2 on average. In most kernels the largest remaining cost is refetching after branches and jumps, followed by loads. `make test SUITE=benchmarks` shows the breakdown.
 
 ### Memory interface
 
