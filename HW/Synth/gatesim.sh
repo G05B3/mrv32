@@ -1,0 +1,49 @@
+#!/bin/sh
+# Checks a netlist against the RTL it came from: gatesim.sh CORE PERIOD_NS PROGRAM...
+# Needs run.sh to have been run for that core and period. Uses the routed netlist if there
+# is one, else the synthesised one. PROGRAM is the name of a test that has been run before.
+# Slow (about 150 cycles per second), so use short programs. Each one stops at its
+# end or after MAX_CYCLES (default 1000), and must not show any difference by then.
+#
+# The netlist's registers start with random values, as on a real chip; SEED picks them.
+# Starting them as X would report differences that hardware cannot have: gates pass an X
+# on even when a valid flag masks the value.
+set -eu
+core=$1 period=$2; shift 2
+image=${ORFS_IMAGE:-docker.io/openroad/orfs:26Q4-848-g6db6cc307}
+root=$(cd "$(dirname "$0")/../.." && pwd)
+out=$root/build/gatesim; mkdir -p "$out"
+dir=$root/HW/RTL; [ "$core" = work ] || dir=$dir/core_$core
+
+results=$root/build/flow/$core-${period}ns/results/sky130hd/mrv32_$core/base
+netlist=$results/6_final.v
+[ -f "$netlist" ] || netlist=$results/1_2_yosys.v
+[ -f "$netlist" ] || { echo "error: no netlist for $core at $period ns; run make synth first" >&2; exit 1; }
+echo "$core: $(basename "$netlist")"
+
+# Replace every cell with its function, taken from the timing library. Flattening
+# and dropping unused cell outputs makes the simulation many times faster.
+tag=$(cksum < "$netlist" | cut -d' ' -f1)
+work=$out/$core-$tag; mkdir -p "$work"
+python3 "$root/HW/Synth/add_probes.py" "$netlist" "$work/probed.v" "$work/probes.svh"
+[ -s "$work/gates.v" ] || "${CONTAINER:-podman}" run --rm -v "$root:/mrv32" -v "$work/probed.v:/netlist.v:ro" "$image" bash -c "
+    cd /OpenROAD-flow-scripts && source env.sh >/dev/null &&
+    yosys -q -p 'read_liberty -ignore_miss_func flow/platforms/sky130hd/lib/sky130_fd_sc_hd__tt_025C_1v80.lib; proc;
+        read_verilog /netlist.v; hierarchy -top mrv32_core; flatten; opt_clean -purge; rename mrv32_core mrv32_core_gates;
+        write_verilog -noattr /mrv32/build/gatesim/$core-$tag/gates.v'"
+
+sed -E 's/^(  )reg (.*);$/\1reg \2= $random(seed);/; s/^  input clk;/  integer seed = `SEED;\n  input clk;/' \
+    "$work/gates.v" > "$work/init.v"
+sim=$work/seed${SEED:-1}.vvp
+iverilog -g2012 -I"$work" -s gate_tb -o "$sim" "$dir/mrv32_pkg.sv" \
+    -DSEED="${SEED:-1}" $(ls "$dir"/mrv32_*.sv | grep -v mrv32_pkg) "$root/HW/RTL/mem_dual_port.sv" \
+    "$root/HW/Synth/gate_tb.sv" "$work/init.v" 2>&1 | grep -v "sorry: constant selects" || true
+status=0
+for test in "$@"; do
+    hex=$(ls -t "$root"/build/runs/"$test"/*/prog.hex 2>/dev/null | head -1)
+    [ -n "$hex" ] || { echo "error: run the test $test first (make test)" >&2; exit 1; }
+    result=$(vvp -n "$sim" "+PROG=$hex" "+MAX_CYCLES=${MAX_CYCLES:-1000}")
+    echo "$test: $(echo "$result" | grep -E 'GATES|MISMATCH' | head -7)"
+    echo "$result" | grep -q "mismatches=0" || status=1
+done
+exit $status

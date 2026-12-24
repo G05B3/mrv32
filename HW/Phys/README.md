@@ -1,3 +1,35 @@
-# TODO
+# Place and Route
 
-Perform P&R with openROAD
+Turns the core into a physical SKY130 layout with OpenROAD. Setup, assumptions and settings are shared with synthesis, see
+`HW/Synth/README.md`.
+
+```bash
+make pnr CORES=v1.3 PERIOD=6.5      # about 30 minutes on a 2-core laptop, mostly detailed routing
+make gatesim CORES=v1.3 PERIOD=6.5  # compare the routed netlist with the RTL
+```
+
+Everything ends up in `build/flow/<core>-<period>ns/`, in a subfolder `sky130hd/mrv32_<core>/base/` of:
+
+- `results/`: `6_final.gds` (layout), `6_final.v` (netlist), `6_final.odb` (OpenROAD database), `6_final.spef` (wire parasitics)
+- `reports/`: `6_finish.rpt` (timing, power), `5_route_drc.rpt` (design-rule violations, empty if there are none), and pictures of
+  the layout such as `final_all.webp`
+
+## Results for v1.3
+
+| | Built for 6.5 ns | Built for 7.2 ns |
+|---|---|---|
+| Meets setup and hold timing at | **7.1 ns (141 MHz)** | 7.5 ns (133 MHz) |
+| Standard cells | 17,650 (0.142 mm²) | 17,398 (0.139 mm²) |
+| Layout size | 0.279 mm², 51% filled | 0.279 mm², 51% filled |
+| Wire length | 0.57 m | 0.57 m |
+| Design-rule and antenna violations | 0 | 0 |
+| Signal slope / load limit violations | 3 / 1 | 1 / 1 |
+| Netlist matches the RTL | yes, 4 programs | yes, 10 programs |
+
+Neither layout meets the clock it was built for: the tools optimise with estimated wires, and the real ones turn out slower. A finished
+layout works at any slower clock, so the first row gives a period at which it was checked and does meet timing (tried: 6.5, 7.0, 7.1, 7.2 and 7.5 ns).
+
+The slowest path takes load data from the memory port through the forwarding logic and the ALU.
+
+This is a study, not something to manufacture: it covers a single corner, has no memories or I/O pads, was not compared with its
+schematic (LVS), and still has the few slope and load violations above.

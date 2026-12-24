@@ -17,7 +17,7 @@ The Roadmap and Long-Term Goals in `README.md` are loose ideas, not decisions. D
 - `HW/Sim/mrv_tb.sv`: the testbench the runner uses. The rest of `HW/Sim/` is older testbenches and prebuilt hex programs.
 - `SW/Programs/MRVBench/`: the main performance suite: self-checking C kernels, rules in its README. `SW/Programs/SimpleBench/`: small assembly/C tests.
 - `SW/Lib/`: header-only bare-metal I/O (`mrv_printf`, `mrv_exit`). `SW/Link/`: `crt0.s`, linker script, memory map.
-- `HW/Synth`, `HW/Phys`: README placeholders only.
+- `HW/Synth/`: synthesis, timing and netlist checks for SKY130 (OpenROAD-flow-scripts in a podman container). `HW/Phys/`: place and route results; same scripts.
 
 ## Architecture
 
@@ -47,6 +47,8 @@ make run PROG=x.s REF=spike                  # ... compared with Spike instead o
 make wave PROG=hazard1                       # ... and open GTKWave
 make test SUITE=benchmarks                   # metric tables: speed-ups, instruction mix, lost cycles (also .csv)
 make test SUITE=benchmarks_large             # larger inputs, several minutes, not part of `all`
+make synth CORES=v1.3 PERIOD=5.0             # clock and area estimate, 2-4 min per core; `make timing` for the table
+make pnr CORES=v1.3 PERIOD=6.5               # full layout, about 30 min
 ```
 
 Run `make test` after any RTL or ISS change. It compares ISS and RTL at every retired instruction and exits non-zero on failure. On first use, suites download the pinned riscv-tests and build Spike (several minutes).
@@ -56,6 +58,7 @@ Run `make test` after any RTL or ISS change. It compares ISS and RTL at every re
 - The commit-log format is produced in two places that must match: `log_commit` in `SW/ISS/sim.cpp` and `HW/Sim/mrv_tb.sv`.
 - `mrv_tb.sv` reads internal core signals (its "Core probes" section), so renaming those in the core breaks it.
 - `test3.s` and `test7.s` are expected failures: they use the MMIO region as RAM. The ISS stores and returns that data, while the RTL returns 0 for MMIO loads.
+- The synthesis front end is stricter than Icarus. Options in `HW/Synth/config.mk` let the frozen cores through.
 - Icarus silently creates a wire for any undeclared name in a port connection, including package constants. Declare signals before use.
 - v1.0 and v1.1 have known illegal-instruction bugs, marked `xfail` in `Tests/suites/directed.yaml`: v1.1 never stops on them, and v1.0 misses encodings with a bad `funct3`/`funct7`.
 - `SW/ISS/Makefile` regenerates the memory map header into `SW/ISS/include/` (lowercase), but the tracked one that everything uses is `SW/ISS/Include/`. After changing `memmap.mk`, copy it over.

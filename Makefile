@@ -8,6 +8,10 @@
 #   make wave PROG=dotprod             ... and open GTKWave
 #   make suites                        list the suites
 #   make spike                         build Spike, the reference for CSR tests (once, some minutes)
+#   make synth CORES=v1.3 PERIOD=5.0  synthesise and place (clock and area estimate); needs podman
+#   make pnr CORES=v1.3 PERIOD=6.5    full place and route, down to the GDS layout
+#   make gatesim CORES=v1.3 PERIOD=5.0  compare the netlist with the RTL on random programs
+#   make timing [BENCH=<report.json>] summarise clock, area and, with a benchmark report, real speed
 #   make clean                         delete build/
 
 SUITE ?= all
@@ -28,7 +32,7 @@ SPIKE_JOBS ?= 3
 # What a suite needs before it can run
 NEEDS := $(if $(filter all rv32ui rv32mi,$(SUITE)),riscv-tests) $(if $(SPIKE),,$(if $(filter all csr rv32mi,$(SUITE))$(filter spike,$(REF)),spike))
 
-.PHONY: help test run wave suites riscv-tests spike clean
+.PHONY: help test run wave suites riscv-tests spike synth pnr gatesim timing clean
 
 help:
 	@sed -n 's/^#   //p' Makefile
@@ -43,6 +47,25 @@ run: $(if $(SPIKE),,$(filter spike,$(REF)))
 wave: $(if $(SPIKE),,$(filter spike,$(REF)))
 	$(if $(PROG),,$(error usage: make wave PROG=<name or path>))
 	$(RUN) $(PROG) $(CORE_FLAGS) --wave $(ARGS)
+
+# Physical flow, see HW/Synth/README.md
+PERIOD ?= 5.0
+BENCH  ?=
+FLOW_CORES := $(or $(CORES),work)
+GATE_TESTS := $(foreach n,1 2 3 4 5,random_$(n)_300 random_csr_$(n)_300)
+
+synth:
+	set -e; $(foreach c,$(FLOW_CORES),HW/Synth/run.sh $(c) cts $(PERIOD);) python3 HW/Synth/report.py
+
+pnr:
+	set -e; $(foreach c,$(FLOW_CORES),HW/Synth/run.sh $(c) finish $(PERIOD);) python3 HW/Synth/report.py
+
+# Uses the routed netlist if there is one. The programs come from the random and csr suites.
+gatesim:
+	set -e; $(foreach c,$(FLOW_CORES),HW/Synth/gatesim.sh $(c) $(PERIOD) $(GATE_TESTS);)
+
+timing:
+	python3 HW/Synth/report.py $(BENCH)
 
 suites:
 	@$(RUN) --list

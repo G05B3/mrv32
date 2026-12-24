@@ -1,0 +1,34 @@
+#!/usr/bin/env python3
+"""Expose the registers of a netlist, so gate_tb.sv can compare them with the RTL.
+
+usage: add_probes.py NETLIST OUT_NETLIST OUT_INCLUDE
+
+Synthesis names each flip-flop after its RTL register, e.g. `fetch.buffer[3][19]$_DFFE_PP_`.
+The netlist gets an output `probe` with one bit per register, and the include file lists the
+same bits of the RTL. State machines are left out, because synthesis re-encodes them.
+"""
+import re, sys
+
+netlist, out, include = sys.argv[1:]
+text = open(netlist).read()
+rtl, gates = [], []
+for name, pins in re.findall(r"^\s*sky130_fd_sc_hd__\w*df\w+\s+\\(\S+)\s*\((.*?)\);", text, re.M | re.S):
+    name = name.split("$")[0]
+    if re.search(r"\bstate(\[\d+\])?$", name):
+        continue
+    if m := re.fullmatch(r"mrv_rf\.registers\[(\d+)\]", name):  # declared as [0:30], so entry 0 is on top
+        n = int(m[1])
+        name = f"mrv_rf.registers[{30 - n // 32}][{n % 32}]"
+    elif m := re.fullmatch(r"(fetch\.(?:wantq|readyq))\[(\d)\]", name):  # declared as [0:7], same thing
+        name = f"{m[1]}[{7 - int(m[2])}]"
+    rtl.append("rtl." + name)
+    gates.append(re.search(r"\.Q\s*\((.*?)\)\s*(?:,|$)", pins, re.S)[1].strip() + " ")
+
+n = len(rtl)
+text = re.sub(r"(module mrv32_core\s*\()", rf"\1probe, ", text, count=1)
+text = re.sub(r"(module mrv32_core\s*\(.*?\);)", lambda m: f"{m[1]}\n output [{n - 1}:0] probe;\n assign probe = {{" +
+              ",\n  ".join(gates) + "};\n", text, count=1, flags=re.S)
+open(out, "w").write(text)
+with open(include, "w") as f:
+    f.write(f"localparam integer PROBES = {n};\nwire [PROBES-1:0] rtl_probe = {{{', '.join(rtl)}}};\n")
+print(f"comparing {n} registers")
