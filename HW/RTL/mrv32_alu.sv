@@ -1,5 +1,5 @@
 //==============================================================================
-// Module: mrv32_alu v1.0
+// Module: mrv32_alu v1.2
 //------------------------------------------------------------------------------
 // Description:
 //   RV32I arithmetic logic unit.
@@ -41,6 +41,7 @@ module mrv32_alu (
       ALU_SRA:  result = 32'($signed(op1) >>> shamt);
       ALU_SLT:  result = {31'd0, $signed(op1) < $signed(op2)};
       ALU_SLTU: result = {31'd0, op1 < op2};
+      ALU_OP1:  result = op1;
       default: result = 32'd0; // Default case for unsupported operations
     endcase
   end

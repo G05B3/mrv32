@@ -14,6 +14,7 @@ HW/
     ├── README.md
     ├── core_v1.0/
     ├── core_v1.1/
+    ├── core_v1.2/
     └── <current RTL sources>
 ```
 
@@ -139,11 +140,76 @@ Across these benchmarks, v1.1 achieves an approximately **3× speedup** over v1.
 
 The benchmark suite is also used as the first systematic functional regression set for comparing different MRV32 core versions.
 
+### Known limitations
+
+- Illegal instructions are silently skipped instead of stopping the core.
+- Some invalid `funct3`/`funct7` encodings execute as a different instruction (for example `DIV` as `XOR`). v1.0 has this problem too.
+
+Both are fixed in v1.2.
+
+---
+
+## v1.2 — CSRs and Machine-Mode Traps
+
+v1.2 keeps the v1.1 pipeline and adds the Zicsr extension and precise machine-mode exceptions. Its cycle counts on MRVBench are the same as v1.1.
+
+### Instructions
+
+- `CSRRW`, `CSRRS`, `CSRRC` and their immediate forms
+- `ECALL`, `EBREAK`, `MRET`
+- `FENCE` and `WFI`, both as no-ops (single in-order core, no interrupts)
+
+### CSRs
+
+All CSRs live in `mrv32_csr.sv`.
+
+| CSR | Behaviour |
+|---|---|
+| `mstatus` | `MIE` and `MPIE`; `MPP` is always machine mode |
+| `mtvec` | Trap address; exceptions always jump to `BASE`. Resets to 0 |
+| `mepc`, `mcause`, `mtval`, `mscratch` | Read/write |
+| `mcycle(h)`, `minstret(h)` | 64-bit counters, writable |
+| `cycle(h)`, `instret(h)` | Read-only aliases of the counters |
+| `misa` | Reads as RV32I |
+| `mie`, `mip`, `mstatush`, `mcountinhibit`, `mhartid`, `mvendorid`, `marchid`, `mimpid`, `mconfigptr` | Read as zero |
+
+Accessing any other CSR, or writing a read-only one, is an illegal instruction.
+
+### Traps
+
+| `mcause` | Exception | `mtval` |
+|---|---|---|
+| 0 | Misaligned jump or taken-branch target | target address |
+| 2 | Illegal instruction | instruction bits |
+| 3 | `EBREAK` | PC |
+| 4 / 6 | Misaligned load / store | data address |
+| 11 | `ECALL` | 0 |
+
+CSR accesses, exceptions and `MRET` are all handled in the MEM stage, where branches were already resolved. Taken branches, traps and `MRET` share one redirect signal that flushes the younger instructions and restarts fetch. Older instructions have already left MEM at that point, so traps are precise. CSR results use the existing MEM and WB forwarding paths, so CSR instructions add no stalls.
+
+### Not implemented
+
+- Interrupts
+- Access faults: accesses outside RAM and the peripheral range are still ignored, and such loads return 0
+- User and supervisor modes, memory protection, `FENCE.I`
+
+A program that traps without setting `mtvec` first restarts at address 0.
+
+### Verification
+
+`make test` checks v1.2 with every retired instruction compared against a reference simulator:
+
+- RV32I programs, random programs and the official `rv32ui` tests against the MRV32 ISS
+- random CSR/trap programs, directed trap tests and the official `rv32mi` tests against Spike, the RISC-V reference simulator
+- self-checking tests for the cycle counter, whose value depends on the implementation
+
+See `Tests/README.md`.
+
 ---
 
 # Future Versions
 
-Future core versions will build incrementally on the v1.1 pipeline rather than replacing the architectural model wholesale.
+Future core versions will build incrementally on the current pipeline rather than replacing the architectural model wholesale.
 
 Possible areas of evolution include:
 
@@ -152,7 +218,8 @@ Possible areas of evolution include:
 - more complete forwarding and hazard optimization
 - caches and a more sophisticated memory hierarchy
 - higher-throughput memory interfaces
-- hardware performance counters
+- more hardware performance counters
+- interrupts
 - accelerator interfaces
 - additional ISA extensions
 
@@ -162,7 +229,7 @@ Each new version will be preserved as a separate `core_v<version>` snapshot once
 
 # Relationship with the ISS
 
-The C++ ISS serves as the architectural reference model for MRV32.
+The C++ ISS serves as the architectural reference model for the RV32I part of MRV32. It does not model CSRs or traps: it prints a warning and stops when it meets one. From v1.2 on, those features are verified against Spike instead.
 
 The goal of the RTL versions is to preserve the architectural behavior of the ISS while progressively changing the underlying microarchitecture.
 

@@ -1,5 +1,5 @@
 //==============================================================================
-// Package: mrv32_pkg v1.0
+// Package: mrv32_pkg v1.2
 //------------------------------------------------------------------------------
 // Description:
 //   Global definitions for the MRV32 core.
@@ -33,7 +33,8 @@ package mrv32_pkg;
   localparam logic [6:0] OPCODE_STYPE  = 7'b0100011;
   localparam logic [6:0] OPCODE_ITYPE  = 7'b0010011;
   localparam logic [6:0] OPCODE_RTYPE  = 7'b0110011;
-  localparam logic [6:0] OPCODE_SYSTEM = 7'b1110011; // ecall/ebreak/csrs (future)
+  localparam logic [6:0] OPCODE_SYSTEM = 7'b1110011; // CSR instructions, ecall, ebreak, mret, wfi
+  localparam logic [6:0] OPCODE_MISCMEM = 7'b0001111; // fence
 
   // ----------------------------
   // ALU op encoding
@@ -48,7 +49,8 @@ package mrv32_pkg;
       ALU_SRL  = 4'd6,
       ALU_SRA  = 4'd7,
       ALU_SLT  = 4'd8,
-      ALU_SLTU = 4'd9;
+      ALU_SLTU = 4'd9,
+      ALU_OP1  = 4'd10; // pass op1 through (CSR operand)
 
   // ----------------------------
   // Immediate selector
@@ -65,6 +67,58 @@ package mrv32_pkg;
       BR_ALWAYS = 2'b01, // unconditional jump (JAL/JALR)
       BR_EQLT   = 2'b10, // branch (BEQ, BLT, BLTU)
       BR_NQLT   = 2'b11; // branch (BNE, BGE, BGEU)
+
+  // ----------------------------
+  // SYSTEM operations
+  // ----------------------------
+  localparam logic [2:0]
+      SYS_NONE   = 3'd0,
+      SYS_CSRRW  = 3'd1,
+      SYS_CSRRS  = 3'd2,
+      SYS_CSRRC  = 3'd3,
+      SYS_ECALL  = 3'd4,
+      SYS_EBREAK = 3'd5,
+      SYS_MRET   = 3'd6;
+
+  // ----------------------------
+  // CSR addresses
+  // ----------------------------
+  localparam logic [11:0]
+      CSR_MSTATUS       = 12'h300,
+      CSR_MISA          = 12'h301,
+      CSR_MIE           = 12'h304,
+      CSR_MTVEC         = 12'h305,
+      CSR_MSTATUSH      = 12'h310,
+      CSR_MCOUNTINHIBIT = 12'h320,
+      CSR_MSCRATCH      = 12'h340,
+      CSR_MEPC          = 12'h341,
+      CSR_MCAUSE        = 12'h342,
+      CSR_MTVAL         = 12'h343,
+      CSR_MIP           = 12'h344,
+      CSR_MCYCLE        = 12'hB00,
+      CSR_MINSTRET      = 12'hB02,
+      CSR_MCYCLEH       = 12'hB80,
+      CSR_MINSTRETH     = 12'hB82,
+      CSR_CYCLE         = 12'hC00,
+      CSR_INSTRET       = 12'hC02,
+      CSR_CYCLEH        = 12'hC80,
+      CSR_INSTRETH      = 12'hC82,
+      CSR_MVENDORID     = 12'hF11,
+      CSR_MARCHID       = 12'hF12,
+      CSR_MIMPID        = 12'hF13,
+      CSR_MHARTID       = 12'hF14,
+      CSR_MCONFIGPTR    = 12'hF15;
+
+  // ----------------------------
+  // Exception causes (mcause)
+  // ----------------------------
+  localparam logic [31:0]
+      CAUSE_FETCH_MISALIGNED = 32'd0,
+      CAUSE_ILLEGAL_INSTR    = 32'd2,
+      CAUSE_BREAKPOINT       = 32'd3,
+      CAUSE_LOAD_MISALIGNED  = 32'd4,
+      CAUSE_STORE_MISALIGNED = 32'd6,
+      CAUSE_ECALL_M          = 32'd11;
 
   // ----------------------------
   // Write strobe helpers (byte enables)

@@ -13,13 +13,15 @@ tests:
     xfail: uses the MMIO region as RAM
 
   # Unsupported instructions must stop the core. The frozen snapshots have known bugs here.
-  - {name: illegal_ebreak,   expect: illegal, xfail: {v1.1: illegal instructions are skipped in v1.1}, asm: "li x1, 5\n ebreak\n li x3, 7\n"}
+  # ebreak is a real instruction from v1.2 on (tested in the csr suite)
+  - {name: illegal_ebreak,   expect: illegal, reference: none, skip: [work, v1.2], xfail: {v1.1: illegal instructions are skipped in v1.1}, asm: "li x1, 5\n ebreak\n li x3, 7\n"}
   - {name: illegal_zero,     expect: illegal, xfail: {v1.1: illegal instructions are skipped in v1.1}, asm: "li x1, 5\n .word 0\n li x3, 7\n"}
   - {name: illegal_mul,      expect: illegal, xfail: {v1.1: illegal instructions are skipped in v1.1}, asm: "li x1, 5\n .word 0x02208133\n li x3, 7\n"}
   - {name: illegal_mulh,     expect: illegal, xfail: {v1.0: funct field not checked by the decoder, v1.1: funct field not checked by the decoder}, asm: "li x1, 5\n .word 0x02209133\n li x3, 7\n"}
   - {name: illegal_div,      expect: illegal, xfail: {v1.0: funct field not checked by the decoder, v1.1: funct field not checked by the decoder}, asm: "li x1, 5\n .word 0x0220c133\n li x3, 7\n"}
   - {name: illegal_slli,     expect: illegal, xfail: {v1.0: funct field not checked by the decoder, v1.1: funct field not checked by the decoder}, asm: "li x1, 5\n .word 0x02109113\n li x3, 7\n"}
   - {name: illegal_jalr,     expect: illegal, xfail: {v1.0: funct field not checked by the decoder, v1.1: funct field not checked by the decoder}, asm: "li x1, 16\n .word 0x00009167\n li x3, 7\n"}
+  - {name: illegal_fence_i,  expect: illegal, xfail: {v1.1: illegal instructions are skipped in v1.1}, asm: "li x1, 5\n .word 0x0000100f\n li x3, 7\n"}
   # ... but not when they are on the wrong path of a taken branch
   - name: illegal_wrong_path
     asm: |

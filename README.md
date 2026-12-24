@@ -49,6 +49,15 @@ MRV32 currently consists of two primary components:
 - Branch resolution remains in the MEM stage
 - Retains the blocking LSU and memory interface used by the bring-up implementation
 
+### RTL v1.2 – CSRs and Machine-Mode Traps
+
+- Same pipeline and cycle counts as v1.1
+- Zicsr instructions, machine-mode CSRs, `mcycle` and `minstret` counters
+- Precise exceptions with `ECALL`, `EBREAK` and `MRET` (no interrupts)
+- Verified instruction by instruction against the ISS and Spike, including the official `rv32ui` and `rv32mi` tests
+
+See `HW/RTL/README.md` for the details of each version and `Tests/README.md` for running the tests.
+
 The v1.1 core has been validated against the current MRVBench suite (`vadd`, `memcpy`, and `dotprod`) and achieves an approximately 3× speedup over v1.0 on these benchmarks.
 
 ---

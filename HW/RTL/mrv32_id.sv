@@ -1,5 +1,5 @@
 //==============================================================================
-// Module: mrv32_decode v1.0
+// Module: mrv32_decode v1.2
 //------------------------------------------------------------------------------
 // Description:
 //   Instruction decode stage for RV32I subset.
@@ -42,6 +42,10 @@ module mrv32_decode(
     output logic        is_jalr,
     output logic [1:0]  br_sel,
 
+    output logic [2:0]  sys_op,
+    output logic        csr_imm,     // 1 => CSR operand is the 5-bit immediate in rs1
+    output logic        csr_wen,
+
     output logic [31:0] imm,
     output logic        unsupported_instr
 );
@@ -77,6 +81,9 @@ module mrv32_decode(
     is_auipc         = 1'b0;
     is_jalr          = 1'b0;
     br_sel           = BR_NONE;
+    sys_op           = SYS_NONE;
+    csr_imm          = 1'b0;
+    csr_wen          = 1'b0;
     unsupported_instr = 1'b0;
 
     case (opcode)
@@ -230,6 +237,37 @@ module mrv32_decode(
                 br_sel = BR_NONE;
                 reg_wen = 1'b0;
                 unsupported_instr = 1'b1;
+            end
+        end
+
+        OPCODE_MISCMEM: begin // FENCE: no-op (single in-order core, blocking LSU)
+            alusrc = 1'b1;
+            unsupported_instr = (funct3 != 3'b000);
+        end
+
+        OPCODE_SYSTEM: begin
+            alusrc = 1'b1; // rs2 is never used
+            if (funct3 == 3'b000) begin
+                case (instr)
+                32'h00000073: sys_op = SYS_ECALL;
+                32'h00100073: sys_op = SYS_EBREAK;
+                32'h30200073: sys_op = SYS_MRET;
+                32'h10500073: ; // WFI: allowed to be a no-op
+                default: unsupported_instr = 1'b1;
+                endcase
+            end else begin
+                aluop   = ALU_OP1; // the CSR operand travels in alu_result
+                csr_imm = funct3[2];
+                reg_wen = (rd_addr != 5'd0);
+                case (funct3[1:0])
+                2'b01: begin sys_op = SYS_CSRRW; csr_wen = 1'b1; end
+                2'b10: begin sys_op = SYS_CSRRS; csr_wen = (rs1_addr != 5'd0); end
+                2'b11: begin sys_op = SYS_CSRRC; csr_wen = (rs1_addr != 5'd0); end
+                default: begin // funct3 = 100
+                    reg_wen = 1'b0;
+                    unsupported_instr = 1'b1;
+                end
+                endcase
             end
         end
 

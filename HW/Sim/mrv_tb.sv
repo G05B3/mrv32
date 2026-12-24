@@ -10,6 +10,7 @@
 //   (hang: nothing retired for HANG_CYCLES cycles)
 //
 // Plusargs: PROG=<hex> LOG=<file> MAX_INSTRS=<n> MAX_CYCLES=<n> VCD=<file>
+//           STOP_ON_ILLEGAL=<0|1>  0 lets the core's own trap handler deal with it
 //
 // Works with every core version that keeps the internal signal names used in
 // the "Core probes" section.
@@ -24,6 +25,7 @@ module mrv_tb;
   string  prog, log_path, vcd_path;
   integer max_instrs = 20000;
   integer max_cycles = 1000000;
+  integer stop_on_illegal = 1;
   integer log_fd;
 
   logic clk = 0;
@@ -35,6 +37,7 @@ module mrv_tb;
     if (!$value$plusargs("LOG=%s", log_path)) $fatal(1, "missing +LOG");
     void'($value$plusargs("MAX_INSTRS=%d", max_instrs));
     void'($value$plusargs("MAX_CYCLES=%d", max_cycles));
+    void'($value$plusargs("STOP_ON_ILLEGAL=%d", stop_on_illegal));
     if ($value$plusargs("VCD=%s", vcd_path)) begin
       $dumpfile(vcd_path);
       $dumpvars(0, mrv_tb);
@@ -125,7 +128,7 @@ module mrv_tb;
       st_pending = 0;
     end
 
-    if (illegal_instr)             finish_run("illegal");
+    if (illegal_instr && stop_on_illegal != 0) finish_run("illegal");
     else if (idle >= HANG_CYCLES)  finish_run("hang");
     else if (cycles >= max_cycles) finish_run("timeout");
 

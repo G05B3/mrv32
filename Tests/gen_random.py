@@ -1,4 +1,8 @@
-"""Random RV32I program generator. The same seed and length always give the same program."""
+"""Random program generator. The same arguments always give the same program.
+
+With csr=True the programs also use CSR instructions, and trap on purpose: illegal
+instructions, misaligned accesses and jumps, ecall, ebreak. These need Spike as reference.
+"""
 import random
 
 ALU = "add sub and or xor sll srl sra slt sltu".split()
@@ -8,16 +12,60 @@ LOADS = [("lb", 1), ("lbu", 1), ("lh", 2), ("lhu", 2), ("lw", 4)]
 STORES = [("sb", 1), ("sh", 2), ("sw", 4)]
 BRANCHES = "beq bne blt bge bltu bgeu".split()
 
+# CSRs whose value does not depend on timing or on the implementation
+CSRS = "mstatus mscratch mepc mcause mtval minstret minstreth".split()
+READ_ONLY = "mhartid 0xc02 0xc82".split()   # 0xc02/0xc82 = instret/instreth
+ILLEGAL = ["0x00000000", "0xffffffff", "0x02208133", "0x0220c133", "0x02109113", "0x00009167",
+           "0x7c0010f3", "0x12345073"]  # M extension, bad funct3/funct7, unknown CSRs
+# Not fence.i: Spike always accepts it, while MRV32 traps (tested in the directed suite)
 
-def generate(seed, length):
+# Records everything about the trap in registers, then skips the faulting instruction
+HANDLER = """
+    .align 2
+handler:
+    csrr x12, mcause
+    csrr x13, mtval
+    csrr x14, mstatus
+    csrr x15, minstret
+    csrr x16, mepc
+    addi x16, x16, 4
+    csrw mepc, x16
+    mret
+"""
+
+
+def system_instruction(r, reg, target):
+    k = r.random()
+    if k < .55:
+        op = r.choice("csrrw csrrs csrrc".split())
+        if r.random() < .5:
+            return f"{op} {reg()}, {r.choice(CSRS)}, {reg()}"
+        return f"{op}i {reg()}, {r.choice(CSRS)}, {r.randint(0, 31)}"
+    if k < .62: return f"csrrs {reg()}, {r.choice(READ_ONLY)}, {r.choice(['x0', reg()])}"  # a write traps
+    if k < .70: return f".word {r.choice(ILLEGAL)}"
+    if k < .80:
+        op, a = r.choice([x for x in LOADS + STORES if x[1] > 1])
+        return f"{op} {reg()}, {r.randrange(0, 60)}(x10)"
+    if k < .85: return f"la x11, {target}\n    jalr {reg()}, {r.choice([1, 2, 3])}(x11)"
+    if k < .90: return f"la x11, {target}\n    csrw mepc, x11\n    mret"
+    return r.choice(["ecall", "ebreak", "fence"])
+
+
+def generate(seed, length, csr=False):
     r = random.Random(seed)
     # Few registers and a small data window, so that dependencies are frequent.
     # x10 = data pointer and x11 = jalr target are never picked as destinations.
     reg = lambda: f"x{r.randint(0, 9)}"
-    out = [f"# seed={seed} length={length}", ".globl _start", "_start:", "    li x10, 0x8000"]
+    out = [f"# seed={seed} length={length}", ".globl _start", "_start:"]
+    if csr:
+        out += ["    la x11, handler", "    csrw mtvec, x11", "    csrwi minstret, 0", "    csrwi minstreth, 0"]
+    out.append("    li x10, 0x18000")  # RAM on both the RTL and Spike
     out += [f"    li x{i}, {r.getrandbits(32) - 2**31}" for i in range(1, 10)]
     for i in range(length):
         target = f"L{min(length, i + r.randint(1, 5))}"  # forward only: always terminates
+        if csr and r.random() < .3:
+            out.append(f"L{i}:\n    {system_instruction(r, reg, target)}")
+            continue
         k = r.random()
         if k < .30:   ins = f"{r.choice(ALU)} {reg()}, {reg()}, {reg()}"
         elif k < .50: ins = f"{r.choice(ALU_IMM)} {reg()}, {reg()}, {r.randint(-2048, 2047)}"
@@ -30,4 +78,6 @@ def generate(seed, length):
         else:         ins = f"la x11, {target}\n    jalr {reg()}, 0(x11)"
         out.append(f"L{i}:\n    {ins}")
     out += [f"L{length}:", "end:", "    j end", ""]
+    if csr:
+        out.append(HANDLER)
     return "\n".join(out)

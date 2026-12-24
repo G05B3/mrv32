@@ -1,20 +1,22 @@
 #!/usr/bin/env python3
 """
-mrvtest.py - run programs on the ISS and the RTL, and compare every retired instruction.
+mrvtest.py - run programs on a reference simulator and the RTL, and compare every retired
+instruction. The reference is the MRV32 ISS, or Spike for programs that use CSRs and traps.
 
   Tests/mrvtest.py all                       run a suite (Tests/suites/all.yaml)
   Tests/mrvtest.py benchmarks -c v1.0 -c work   compare core versions
   Tests/mrvtest.py dotprod                   run one program, by name or by path
   Tests/mrvtest.py dotprod --wave            ... and open the waveform
+  Tests/mrvtest.py prog.c --ref spike        compare with Spike (needed for CSRs and traps)
   Tests/mrvtest.py --list                    list suites
 
 Cores (-c): "work" is HW/RTL, "v1.0" is HW/RTL/core_v1.0; a directory path also works.
 Every run is stored in build/runs/<test>/<core>-<hash>/. The hash covers everything that
-can change the result: program image, RTL, testbench, ISS and run settings.
+can change the result: program image, RTL, testbench, reference and run settings.
 Exits with 1 if anything fails. See Tests/README.md for the suite format.
 """
 import argparse, concurrent.futures as cf, datetime, glob, hashlib, json, os, re
-import shutil, subprocess, sys
+import shutil, subprocess, sys, threading
 from pathlib import Path
 
 import yaml
@@ -27,7 +29,16 @@ RTL, SIM, SW = ROOT / "HW/RTL", ROOT / "HW/Sim", ROOT / "SW"
 SUITES, BUILD = ROOT / "Tests/suites", ROOT / "build"
 PREFIX = os.environ.get("RISCV_PREFIX", "riscv64-unknown-elf-")
 TIMEOUT = 300  # seconds of wall time per tool invocation
-DEFAULTS = {"max_instrs": 20000, "cflags": [], "xfail": None, "expect": None}
+SPIKE_TIMEOUT = 60
+DEFAULTS = {"max_instrs": 20000, "cflags": [], "xfail": None, "expect": None, "reference": "iss", "skip": []}
+REFERENCES = ("iss", "spike", "none")
+# Spike has its own devices in the first pages, so its programs are linked here and the
+# RTL gets a jump from the reset address.
+SPIKE_BASE, RAM_END = 0x10000, 0x100000
+RESET_STUB = "@00000000\n6F 00 01 00\n"  # j 0x10000
+TOHOST = 0x10000010
+SPIKE_ARGS = ["--isa=rv32i_zicsr_zicntr", "--priv=m",
+              f"-m{SPIKE_BASE:#x}:{RAM_END - SPIKE_BASE:#x},0x10000000:0x1000"]
 TEST_KEYS = {"name", "source", "asm", "random", "exclude"} | set(DEFAULTS)
 
 
@@ -70,6 +81,10 @@ def expand(entry, defaults, origin):
     base = {**DEFAULTS, **defaults, **{k: v for k, v in entry.items() if k in DEFAULTS}}
     if isinstance(base["cflags"], str):
         base["cflags"] = base["cflags"].split()
+    if base["reference"] not in REFERENCES:
+        raise TestError(f"{origin}: reference must be one of {', '.join(REFERENCES)}")
+    if base["reference"] == "none" and not base["expect"]:
+        raise TestError(f"{origin}: a test without a reference needs 'expect'")
 
     if "source" in entry:
         paths = [Path(p) for p in sorted(glob.glob(str(ROOT / entry["source"])))]
@@ -88,9 +103,10 @@ def expand(entry, defaults, origin):
         first, last = r["seeds"]
         out = []
         for seed in range(first, last + 1):
-            name = f"random_{seed}_{r.get('length', 300)}"
+            kind = "random_csr" if r.get("csr") else "random"
+            name = f"{kind}_{seed}_{r.get('length', 300)}"
             path = gen / f"{name}.s"
-            path.write_text(gen_random.generate(seed, r.get("length", 300)))
+            path.write_text(gen_random.generate(seed, r.get("length", 300), r.get("csr", False)))
             out.append({**base, "name": name, "path": path})
         return out
     if "asm" in entry and "name" in entry:
@@ -121,6 +137,15 @@ def load_suite(name, seen=()):
 def resolve(target):
     if (SUITES / f"{target}.yaml").is_file():
         return load_suite(target)
+    # A test defined in a suite keeps its settings (flags, reference, expected ending)
+    for suite in sorted(SUITES.glob("*.yaml")):
+        try:
+            found = [t for t in load_suite(suite.stem)[0]
+                     if t["name"] == target or t["path"] == Path(target).resolve()]
+        except TestError:
+            continue  # e.g. riscv-tests not downloaded
+        if len(found) == 1:
+            return found, ["work"]
     path = Path(target)
     if not path.is_file():
         found = [p for p in (SW / "Programs").rglob(f"{target}.*") if p.suffix in (".c", ".s", ".S")]
@@ -145,6 +170,30 @@ def build_iss():
         sh(["g++", "-std=c++17", "-O2", "-Wall", "-Wextra", f"-I{SW}/ISS/Include", srcs[0], "-o", tmp])
         tmp.rename(out)
     return {"path": out, "hash": key}
+
+
+def find_spike():
+    path = os.environ.get("SPIKE") or ROOT / "third_party/spike/bin/spike"
+    if not Path(path).is_file():
+        path = shutil.which("spike")
+    if not path:
+        raise TestError("Spike not found (run `make spike`, or set SPIKE=<path>)")
+    if not shutil.which("dtc"):
+        raise TestError("Spike needs dtc (sudo apt install device-tree-compiler)")
+    key = digest(Path(path), *SPIKE_ARGS)
+    dtb = BUILD / "spike" / key[:12] / "mrv32.dtb"
+    if not dtb.exists():
+        # Spike's own UART overlaps our MMIO page and rejects word writes (TOHOST).
+        # Drop it from the device tree, so that the page behaves as plain memory.
+        dtb.parent.mkdir(parents=True, exist_ok=True)
+        dts = sh([path, *(a.split(",")[0] for a in SPIKE_ARGS), "--dump-dts", "/dev/null"]).stdout
+        dts, n = re.subn(r"\n[^\n]*ns16550@10000000 \{.*?\};", "", dts, flags=re.S)
+        dts = re.sub(r"\n[^\n]*stdout-path[^\n]*", "", dts)
+        if n != 1:
+            raise TestError("cannot remove the UART from Spike's device tree")
+        (dtb.parent / "mrv32.dts").write_text(dts)
+        sh(["dtc", "-q", "-I", "dts", "-O", "dtb", "-o", dtb, dtb.parent / "mrv32.dts"])
+    return {"path": Path(path), "hash": key, "dtb": dtb}
 
 
 def build_core(core):
@@ -172,41 +221,93 @@ def build_core(core):
 def compile_program(test):
     """Compile to an ELF and a hex image. Returns the test with 'elf', 'hex' and 'image'."""
     src = test["path"]
-    out = BUILD / "elf" / f"{test['name']}-{digest(src, src.read_bytes().hex(), *test['cflags'])[:12]}"
+    spike = test["reference"] == "spike"
+    out = BUILD / "elf" / f"{test['name']}-{digest(src, src, spike, *test['cflags'])[:12]}"
     out.mkdir(parents=True, exist_ok=True)
+    script = (SW / "Link/link.ld").read_text()
+    if spike:
+        region = "ORIGIN = MRV_RAM_BASE, LENGTH = MRV_RAM_SIZE"
+        if region not in script:
+            raise TestError("cannot relocate SW/Link/link.ld for Spike: RAM region not found")
+        script = script.replace(region, f"ORIGIN = {SPIKE_BASE:#x}, LENGTH = {RAM_END - SPIKE_BASE:#x}")
+    ld = out / "link.ld"
+    ld.write_text(script)
     elf, hexf = out / "prog.elf", out / "prog.hex"
-    cmd = [f"{PREFIX}gcc", "-march=rv32i", "-mabi=ilp32", "-ffreestanding", "-nostdlib",
+    cmd = [f"{PREFIX}gcc", "-march=rv32i_zicsr", "-mabi=ilp32", "-ffreestanding", "-nostdlib",
            "-nostartfiles", f"-I{SW}/ISS/Include", f"-I{SW}/Lib"]
     if src.suffix == ".c":
-        cmd += [f"-T{SW}/Link/link.ld", f"-Wl,-L{SW}/Link", *test["cflags"], SW / "Link/crt0.s", src, "-lgcc"]
+        cmd += [f"-T{ld}", f"-Wl,-L{SW}/Link", *test["cflags"], SW / "Link/crt0.s", src, "-lgcc"]
     elif src.suffix == ".S":  # riscv-tests style: preprocessed, brings its own _start
-        tests_dir = ROOT / "third_party/riscv-tests/isa/macros/scalar"
-        cmd += [f"-I{ROOT}/Tests/env", f"-I{tests_dir}", f"-T{SW}/Link/link.ld", f"-Wl,-L{SW}/Link",
+        rvt = ROOT / "third_party/riscv-tests"
+        cmd += [f"-I{ROOT}/Tests/env", f"-I{rvt}/isa/macros/scalar", f"-I{rvt}/env", f"-T{ld}", f"-Wl,-L{SW}/Link",
                 *test["cflags"], src]
     elif src.suffix == ".s":
-        cmd += ["-Ttext=0x0", *test["cflags"], src]
+        cmd += [f"-Ttext={SPIKE_BASE if spike else 0:#x}", *test["cflags"], src]
     else:
         raise TestError(f"unsupported source type: {src.name}")
+    if spike:
+        cmd.append("-Wl,-n")  # keep the ELF headers out of the page below SPIKE_BASE
     sh([*cmd, "-o", elf])
     sh([f"{PREFIX}objcopy", "-O", "verilog", elf, hexf])
+    if spike:
+        hexf.write_text(RESET_STUB + hexf.read_text())
     return {**test, "elf": elf, "hex": hexf, "image": digest(hexf)}
 
 
 # ------------------------------------------------------------------ run + compare
 
-def compare(iss_log, rtl_log, expect):
+SPIKE_LINE = re.compile(r"core\s+0: 3 0x([0-9a-f]{8}) \(0x[0-9a-f]+\)(.*)")
+
+
+def convert_spike_log(lines, max_instrs):
+    """Translate Spike's commit log to our format, ending it by the same rules as mrv_tb.sv."""
+    out, last_pc, started = [], None, False
+    for line in lines:
+        m = SPIKE_LINE.match(line)
+        if not m:
+            continue
+        pc, rest = m.groups()
+        started = started or int(pc, 16) == SPIKE_BASE  # skip Spike's boot ROM
+        if not started:
+            continue
+        entry, end = pc, None
+        if rd := re.search(r" x(\d+)\s+0x([0-9a-f]{8})", rest):
+            entry += f" x{rd[1]}={rd[2]}"
+        if st := re.search(r" mem 0x([0-9a-f]{8}) 0x([0-9a-f]+)", rest):
+            size = len(st[2]) // 2
+            entry += f" mem{size}[{st[1]}]={st[2]:0>8}"
+            if int(st[1], 16) == TOHOST and size == 4:
+                end = f"tohost {int(st[2], 16)}"
+        out.append(entry)
+        if not end and pc == last_pc:
+            end = "loop"
+        if not end and len(out) >= max_instrs:
+            end = "limit"
+        if end:
+            return out + [f"END {end}"]
+        last_pc = pc
+    return out
+
+
+def compare(ref_log, rtl_log, expect, spike):
     """Returns None if everything agrees, otherwise a description of the first problem."""
-    iss, rtl = iss_log.read_text().splitlines(), rtl_log.read_text().splitlines()
-    if not iss or not iss[-1].startswith("END "):
-        return "ISS stopped early (see iss.out)"
+    rtl = rtl_log.read_text().splitlines()
     if not rtl or not rtl[-1].startswith("END "):
         return "RTL simulation stopped early (see rtl.out)"
+    if ref_log is None:  # self-checking test
+        return None if rtl[-1][4:] == expect else f"ended with '{rtl[-1][4:]}', expected '{expect}'"
+    if spike:
+        rtl = rtl[1:]  # the jump from the reset address
+    iss = ref_log.read_text().splitlines()
+    if not iss or not iss[-1].startswith("END "):
+        return "the reference stopped early (see ref.out)"
     for i in range(max(len(iss), len(rtl))):
         a = iss[i] if i < len(iss) else "(nothing)"
         b = rtl[i] if i < len(rtl) else "(nothing)"
         if a != b:
             before = f"\n  after: {iss[i-1]}" if i else ""
-            return f"first difference at instruction {i + 1}{before}\n  ISS:   {a}\n  RTL:   {b}"
+            name = "Spike:" if spike else "ISS:  "
+            return f"first difference at instruction {i + 1}{before}\n  {name} {a}\n  RTL:   {b}"
     end = iss[-1][4:]
     if expect and end != expect:
         return f"both ended with '{end}', expected '{expect}'"
@@ -215,10 +316,59 @@ def compare(iss_log, rtl_log, expect):
     return None
 
 
-def run_one(test, core, iss, args, git):
-    settings = {"max_instrs": args.max_instrs or test["max_instrs"]}
+def run_spike(ref, d, max_instrs):
+    # Spike does not know when a program is over, so read its log live and stop it then.
+    # (--instructions is no use here: every trap costs a whole batch of 5000.)
+    p = subprocess.Popen([ref["path"], *SPIKE_ARGS, f"--dtb={ref['dtb']}", f"--pc={SPIKE_BASE:#x}",
+                          "--log-commits", "prog.elf"], cwd=d, text=True, errors="replace",
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+    timer = threading.Timer(SPIKE_TIMEOUT, p.kill)
+    timer.start()
+    messages = []
+
+    def lines():
+        for line in p.stderr:
+            if not line.startswith("core "):
+                messages.append(line)
+            yield line
+
+    try:
+        log = convert_spike_log(lines(), max_instrs)
+    finally:
+        timer.cancel()
+        p.kill()
+        p.wait()
+        p.stderr.close()
+    (d / "ref.out").write_text("".join(messages))
+    (d / "ref.log").write_text("\n".join(log) + "\n")
+    if not log or not log[-1].startswith("END "):
+        last = log[-1] if log else "nothing"
+        raise TestError(f"Spike got stuck or stopped after: {last}\n"
+                        "  (a trap without a handler? memory accesses must stay within "
+                        f"{SPIKE_BASE:#x}-{RAM_END:#x} or the MMIO page)\n  {''.join(messages)[-300:].strip()}")
+
+
+def run_reference(kind, ref, d, max_instrs):
+    """Run the reference simulator in folder d and leave its commit log in ref.log."""
+    if kind == "spike":
+        return run_spike(ref, d, max_instrs)
+    r = subprocess.run([ref["path"], "--show-stats=false", "--halt-on-loop", "--commit-log=ref.log",
+                        f"--max-steps={max_instrs}", "prog.elf"],
+                       cwd=d, capture_output=True, text=True, errors="replace", timeout=TIMEOUT)
+    (d / "ref.out").write_text(r.stdout + r.stderr)
+    if r.returncode:
+        raise TestError(f"ISS failed: {r.stderr.strip()[-300:]}")
+    if (d / "ref.log").read_text().endswith("END unsupported\n"):
+        raise TestError("this program uses CSR or trap instructions, which the ISS does not model;\n"
+                        "  rerun it with Spike: --ref spike (make: REF=spike)")
+
+
+def run_one(test, core, refs, args, git):
+    kind = test["reference"]
+    ref = refs[kind]
+    settings = {"max_instrs": args.max_instrs or test["max_instrs"], "reference": kind}
     max_cycles = settings["max_instrs"] * 60 + 1000
-    key = digest(test["image"], core["hash"], iss["hash"], json.dumps(settings, sort_keys=True))
+    key = digest(test["image"], core["hash"], ref["hash"], json.dumps(settings, sort_keys=True))
     d = BUILD / "runs" / test["name"] / f"{core['name']}-{key[:12]}"
     xfail = test["xfail"]
     if isinstance(xfail, dict):
@@ -232,13 +382,10 @@ def run_one(test, core, iss, args, git):
 
     stats, detail, status = {}, None, None
     try:
-        r = subprocess.run([iss["path"], "--show-stats=false", "--halt-on-loop", "--commit-log=iss.log",
-                            f"--max-steps={settings['max_instrs']}", "prog.elf"],
-                           cwd=d, capture_output=True, text=True, errors="replace", timeout=TIMEOUT)
-        (d / "iss.out").write_text(r.stdout + r.stderr)
-        if r.returncode:
-            raise TestError(f"ISS crashed: {r.stderr.strip()[-300:]}")
-        plus = ["+PROG=prog.hex", "+LOG=rtl.log", f"+MAX_INSTRS={settings['max_instrs']}", f"+MAX_CYCLES={max_cycles}"]
+        if kind != "none":
+            run_reference(kind, ref, d, settings["max_instrs"])
+        plus = ["+PROG=prog.hex", "+LOG=rtl.log", f"+MAX_INSTRS={settings['max_instrs']}", f"+MAX_CYCLES={max_cycles}",
+                f"+STOP_ON_ILLEGAL={int(kind == 'iss' or test['expect'] == 'illegal')}"]
         if args.vcd:
             plus.append("+VCD=wave.vcd")
         r = sh(["vvp", "-n", core["path"], *plus], cwd=d)
@@ -246,7 +393,7 @@ def run_one(test, core, iss, args, git):
         if m := re.search(r"MRV_STATS cycles=(\d+) instret=(\d+)", r.stdout):
             cycles, instret = map(int, m.groups())
             stats = {"cycles": cycles, "instret": instret, "cpi": round(cycles / max(instret, 1), 3)}
-        detail = compare(d / "iss.log", d / "rtl.log", test["expect"])
+        detail = compare(None if kind == "none" else d / "ref.log", d / "rtl.log", test["expect"], kind == "spike")
         status = "FAIL" if detail else "PASS"
         if xfail:
             status = "XFAIL" if detail else "XPASS"
@@ -257,7 +404,7 @@ def run_one(test, core, iss, args, git):
         "test": test["name"], "core": core["name"], "status": status, "detail": detail, **stats,
         "xfail": xfail, "hash": key, "dir": rel(d), "source": rel(test["path"]), "cflags": test["cflags"],
         "settings": settings, "expect": test["expect"],
-        "inputs": {"program": test["image"], "rtl": core["hash"], "iss": iss["hash"]},
+        "inputs": {"program": test["image"], "rtl": core["hash"], "reference": ref["hash"]},
         "tools": {"iverilog": core["iverilog"], "gcc": git["gcc"]},
         "git": {"commit": git["commit"], "dirty": git["dirty"]},
         "date": datetime.datetime.now().isoformat(timespec="seconds"),
@@ -288,7 +435,10 @@ def report(results, cores, label, verbose):
     for t, row in by_test.items():
         cells = []
         for c in cores:
-            r = row[c]
+            r = row.get(c)
+            if r is None:
+                cells.append("skipped")
+                continue
             cells.append(f"{r['status']:<5} " + (f"CPI {r['cpi']:>5.2f}" if "cpi" in r else ""))
         print(f"{t:{width}}" + "".join(f"  {x:>18}" for x in cells))
 
@@ -312,6 +462,9 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("targets", nargs="*", metavar="TARGET", help="suite name, program name, or source file")
     ap.add_argument("-c", "--core", action="append", help="core to run (repeatable; default: from the suite, or 'work')")
+    ap.add_argument("--ref", choices=("iss", "spike"),
+                    help="reference simulator (default: from the suite, or 'iss'). Self-checking tests and "
+                         "tests that must end in 'illegal' keep their own")
     ap.add_argument("-k", "--filter", help="only run tests whose name contains this text")
     ap.add_argument("-n", "--max-instrs", type=int, help="override the instruction limit")
     ap.add_argument("-j", "--jobs", type=int, default=max(1, (os.cpu_count() or 2) - 1))
@@ -346,14 +499,22 @@ def main():
         raise TestError("--wave needs exactly one test and one core")
     args.vcd = args.vcd or args.wave
 
-    git, iss, built = provenance(), build_iss(), [build_core(c) for c in cores]
+    if args.ref:
+        tests = [t if t["reference"] == "none" or t["expect"] == "illegal" else {**t, "reference": args.ref}
+                 for t in tests]
+
+    git, built = provenance(), [build_core(c) for c in cores]
+    makers = {"iss": build_iss, "spike": find_spike, "none": lambda: {"hash": ""}}
+    refs = {k: makers[k]() for k in {t["reference"] for t in tests}}
     names = [c["name"] for c in built]
     if len(set(names)) != len(names):
         raise TestError("two of the selected cores have the same name")
     with cf.ThreadPoolExecutor(max(1, args.jobs)) as pool:
         tests = list(pool.map(compile_program, tests))
-        results = list(pool.map(lambda tc: run_one(tc[0], tc[1], iss, args, git),
-                                [(t, c) for t in tests for c in built]))
+        results = list(pool.map(lambda tc: run_one(tc[0], tc[1], refs, args, git),
+                                [(t, c) for t in tests for c in built if c["name"] not in t["skip"]]))
+    if not results:
+        raise TestError("every selected test is skipped on this core")
     report(results, names, "+".join(args.targets), args.verbose)
 
     if args.vcd:

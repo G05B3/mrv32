@@ -1,0 +1,87 @@
+description: CSR instructions, counters and traps (core v1.2 and later, needs `make spike`)
+defaults:
+  reference: spike
+  skip: [v1.0, v1.1]
+  expect: loop
+tests:
+  - random: {seeds: [1, 60], length: 300, csr: true}
+
+  # Results straight into dependent instructions, and around loads, stores and branches
+  - name: csr_hazards
+    asm: |
+      li    x10, 0x18000
+      li    x1, 0x123
+      csrrw x0, mscratch, x1
+      csrrs x2, mscratch, x1
+      add   x3, x2, x2          # CSR result, one instruction later
+      csrrwi x4, mscratch, 9
+      nop
+      add   x5, x4, x4          # two instructions later
+      sw    x5, 0(x10)
+      lw    x6, 0(x10)
+      csrrw x7, mscratch, x6    # load result as CSR operand
+      csrrc x8, mscratch, x7
+      sw    x8, 4(x10)          # CSR result as store data
+      csrr  x9, mscratch
+      beq   x9, x0, 1f          # CSR result in a branch
+      li    x11, 1
+      1: j 1b
+  # The younger store and CSR write must be cancelled; the older store must not
+  - name: trap_is_precise
+    asm: |
+      la    x1, handler
+      csrw  mtvec, x1
+      li    x10, 0x18000
+      li    x2, 0x55
+      sw    x2, 0(x10)
+      ecall
+      sw    x0, 0(x10)
+      csrw  mscratch, x2
+      1: j 1b
+      .align 2
+      handler:
+      lw    x3, 0(x10)
+      csrr  x4, mscratch
+      csrr  x5, mepc
+      csrr  x6, mcause
+      2: j 2b
+  # Exceptions on the wrong path of a taken branch must not trap
+  - name: wrong_path_traps
+    asm: |
+      la    x1, handler
+      csrw  mtvec, x1
+      li    x2, 1
+      bnez  x2, 1f
+      ecall
+      1: j 2f
+      .word 0
+      2: li x3, 7
+      3: j 3b
+      .align 2
+      handler:
+      li    x4, 1
+      4: j 4b
+  - name: trap_in_handler
+    asm: |
+      la    x1, first
+      csrw  mtvec, x1
+      csrwi mstatus, 8
+      ecall
+      1: j 1b
+      .align 2
+      first:
+      csrr  x2, mstatus
+      la    x1, second
+      csrw  mtvec, x1
+      ebreak
+      .align 2
+      second:
+      csrr  x3, mstatus
+      csrr  x4, mcause
+      csrr  x5, mepc
+      csrr  x6, mtval
+      2: j 2b
+
+  # Timing-dependent, so self-checking instead of compared
+  - {source: SW/Programs/CSR/counters.s, reference: none, expect: tohost 0}
+  - {source: SW/Programs/CSR/cpi.c, reference: none, expect: tohost 0, cflags: -O1}

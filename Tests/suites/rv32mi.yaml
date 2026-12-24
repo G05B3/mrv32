@@ -1,0 +1,12 @@
+description: Official riscv-tests for machine mode (core v1.2 and later, needs `make spike`)
+defaults:
+  reference: spike
+  skip: [v1.0, v1.1]
+  expect: tohost 0
+tests:
+  - source: third_party/riscv-tests/isa/rv32mi/*.S
+    # breakpoint: no debug triggers; pmpaddr: no memory protection
+    exclude: [breakpoint, pmpaddr, mcsr]
+  - source: third_party/riscv-tests/isa/rv32mi/mcsr.S
+    reference: none   # reads the implementation ID, which differs from Spike
+  - source: third_party/riscv-tests/isa/rv32ui/fence.S

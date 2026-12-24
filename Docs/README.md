@@ -30,9 +30,16 @@ Provide formal documentation for the considered ISA Subset, memory structure and
 ### J-Type
 - jal
 
+### System (core v1.2 and later)
+- csrrw, csrrs, csrrc, csrrwi, csrrsi, csrrci
+- ecall, ebreak, mret
+- fence, wfi (no-ops)
+
+See HW/RTL/README.md for the implemented CSRs and exceptions.
+
 ## Memory Address Map
 
-Memory Address Map can be changed in SW/Link/memmap.mk [REQUIRES RECOMPILING WITH "make all" @ SW/ISS]
+Memory Address Map can be changed in SW/Link/memmap.mk [REQUIRES REGENERATING THE HEADER WITH "make all" @ SW/ISS]
 
 ### RAM
 

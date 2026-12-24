@@ -446,6 +446,7 @@ struct CPU
     };
 
     CPU() : rf(32) {}
+    bool unsupported = false; // stopped on a valid instruction this ISS does not model
     Stats stats{};
 
     // returns false if should stop (for now: illegal instruction)
@@ -1099,6 +1100,27 @@ struct CPU
             stats.instret++;
             return true;
         }
+
+        // FENCE: a no-op here, so it is safe to continue
+        case 0x0F:
+        {
+            if (funct3 != 0x0)
+                break;
+            static bool warned = false;
+            if (!warned)
+                cerr << "WARNING: FENCE is not modelled by this ISS and is treated as a no-op (PC=0x" << hex << old_pc << dec << ")\n";
+            warned = true;
+            trace_line("fence");
+            stats.instret++;
+            return true;
+        }
+
+        // CSRs and traps: continuing would give wrong results, so warn and stop
+        case 0x73:
+            cerr << "WARNING: this ISS does not support CSR and trap instructions (ecall, ebreak, mret, csr*). "
+                    "Use Spike instead (mrvtest.py --ref spike).\n";
+            unsupported = true;
+            break;
         }
 
         // If unsupported, stop (for now)
@@ -1397,7 +1419,7 @@ int main(int argc, char **argv)
             const uint32_t step_pc = cpu.pc;
             if (!cpu.step(mem, cfg))
             {
-                end_reason = "illegal";
+                end_reason = cpu.unsupported ? "unsupported" : "illegal";
                 break;
             }
             if (commit_log.is_open())

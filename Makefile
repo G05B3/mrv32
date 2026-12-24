@@ -4,32 +4,43 @@
 #   make test SUITE=benchmarks         run one suite
 #   make test CORES="v1.0 work"        compare core versions
 #   make run PROG=dotprod              run one program (name or path)
+#   make run PROG=x.c REF=spike        ... compared with Spike instead of the ISS (CSRs, traps)
 #   make wave PROG=dotprod             ... and open GTKWave
 #   make suites                        list the suites
+#   make spike                         build Spike, the reference for CSR tests (once, some minutes)
 #   make clean                         delete build/
 
 SUITE ?= all
 CORES ?=
+REF   ?=
 ARGS  ?=
 RUN   := python3 Tests/mrvtest.py
-CORE_FLAGS := $(foreach c,$(CORES),-c $(c))
+CORE_FLAGS := $(foreach c,$(CORES),-c $(c)) $(if $(REF),--ref $(REF))
 
 RISCV_TESTS_DIR := third_party/riscv-tests
 RISCV_TESTS_REV := d11abcf43810c3f3abcb3e033d4b7de165cd07e7
 
-.PHONY: help test run wave suites riscv-tests clean
+SPIKE_SRC  := third_party/riscv-isa-sim
+SPIKE_REV  := 78cc59e5ef665e37cb397f14d32713a85f56bde3
+SPIKE_BIN  := third_party/spike/bin/spike
+SPIKE_JOBS ?= 3
+
+# What a suite needs before it can run
+NEEDS := $(if $(filter all rv32ui rv32mi,$(SUITE)),riscv-tests) $(if $(SPIKE),,$(if $(filter all csr rv32mi,$(SUITE))$(filter spike,$(REF)),spike))
+
+.PHONY: help test run wave suites riscv-tests spike clean
 
 help:
 	@sed -n 's/^#   //p' Makefile
 
-test: $(if $(filter all rv32ui,$(SUITE)),$(RISCV_TESTS_DIR)/.rev-$(RISCV_TESTS_REV))
+test: $(NEEDS)
 	$(RUN) $(SUITE) $(CORE_FLAGS) $(ARGS)
 
-run:
+run: $(if $(SPIKE),,$(filter spike,$(REF)))
 	$(if $(PROG),,$(error usage: make run PROG=<name or path>))
 	$(RUN) $(PROG) $(CORE_FLAGS) $(ARGS)
 
-wave:
+wave: $(if $(SPIKE),,$(filter spike,$(REF)))
 	$(if $(PROG),,$(error usage: make wave PROG=<name or path>))
 	$(RUN) $(PROG) $(CORE_FLAGS) --wave $(ARGS)
 
@@ -44,7 +55,21 @@ $(RISCV_TESTS_DIR)/.rev-$(RISCV_TESTS_REV):
 	git init -q $(RISCV_TESTS_DIR)
 	git -C $(RISCV_TESTS_DIR) fetch -q --depth 1 https://github.com/riscv-software-src/riscv-tests $(RISCV_TESTS_REV)
 	git -C $(RISCV_TESTS_DIR) checkout -q FETCH_HEAD
+	git -C $(RISCV_TESTS_DIR) submodule update -q --init --depth 1 env
 	touch $@
+
+spike: $(SPIKE_BIN)
+
+$(SPIKE_BIN):
+	@command -v dtc >/dev/null || { echo "Spike needs dtc: sudo apt install device-tree-compiler"; exit 1; }
+	mkdir -p $(SPIKE_SRC)/build $(dir $@)
+	git init -q $(SPIKE_SRC)
+	git -C $(SPIKE_SRC) fetch -q --depth 1 https://github.com/riscv-software-src/riscv-isa-sim $(SPIKE_REV)
+	git -C $(SPIKE_SRC) checkout -q FETCH_HEAD
+	git -C $(SPIKE_SRC) submodule update -q --init --depth 1
+	cd $(SPIKE_SRC)/build && ../configure > configure.log
+	$(MAKE) -C $(SPIKE_SRC)/build -j$(SPIKE_JOBS) spike > $(SPIKE_SRC)/build/make.log
+	strip -o $@ $(SPIKE_SRC)/build/spike
 
 clean:
 	rm -rf build
