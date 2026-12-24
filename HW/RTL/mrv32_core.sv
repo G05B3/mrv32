@@ -11,7 +11,7 @@
 //   - Mispredicted branches, JALR, traps and mret restart fetch from MEM:
 //     `redirect` flushes the younger instructions
 //   - Registers are read in ID, which also picks where EX takes each operand from:
-//     the value read, MEM or WB. Load-use stall in ID
+//     the value read, MEM or WB. Load-use and CSR-use stall in ID
 //   - CSRs are read and written in MEM (see mrv32_csr)
 //
 // Author: Martim Bento
@@ -68,7 +68,7 @@ logic        predict;
 logic [31:0] predict_target;
 
 logic stall;            // 1 => stall the pipeline (LSU busy)
-logic load_stall;       // load-use hazard: hold IF/ID, bubble into EX
+logic load_stall;       // load-use or CSR-use hazard: hold IF/ID, bubble into EX
 logic load_unsigned;
 logic true_instr_valid; // the instruction in MEM completes this cycle without trapping
 
@@ -183,6 +183,8 @@ assign mem_valid_ex = reg_id_ex[0];
 // in MEM or WB when this instruction is in EX, so the choice is made here and only used there.
 logic [31:0] rs1_data, rs2_data;
 logic fwd_rs1_ex, fwd_rs2_ex, fwd_rs1_mem, fwd_rs2_mem;
+logic late_ex; // result only available in WB
+assign late_ex = mem_ren_ex | (sys_op_ex != SYS_NONE);
 
 mrv32_regfile mrv_rf(.clk(clk), .rst_n(rst_n), .rs1_addr(rs1_addr), .rs2_addr(rs2_addr), .rd_addr(rf_waddr),
                     .rd_data(rf_wdata), .reg_wen(rf_wen), .rs1_data(rs1_data), .rs2_data(rs2_data));
@@ -195,7 +197,7 @@ mrv32_hzdu hzdu (
     .rs1_id      (rs1_addr),
     .rs2_id      (rs2_addr),
     .rs2_id_used (!alusrc | mem_wen),
-    .mem_ren_ex  (mem_ren_ex),
+    .late_ex     (late_ex),
     .fwd_rs1_ex  (fwd_rs1_ex),
     .fwd_rs2_ex  (fwd_rs2_ex),
     .fwd_rs1_mem (fwd_rs1_mem),
@@ -405,9 +407,10 @@ mrv32_wb wb(.wb_valid(instr_valid_wb), .reg_wen_in(reg_wen_wb), .mem_ren_in(mem_
 assign illegal_instr = illegal_wb;
 
 /** Forwarding Connections (EX) **/
-// A producer in MEM is never a load: load_stall keeps its consumers out of EX until the load is in WB.
+// A producer in MEM is never a load or CSR instruction: load_stall keeps their consumers out of EX
+// until the result is in WB, because reading it and using the ALU in one cycle would be too slow.
 logic [31:0] fwd_val_mem;
-assign fwd_val_mem = (br_sel_mem == BR_ALWAYS) ? pc_mem + 32'd4 : result_mem;
+assign fwd_val_mem = (br_sel_mem == BR_ALWAYS) ? pc_mem + 32'd4 : alu_result_mem;
 
 assign rs1_fwd = rs1_in_mem_ex ? fwd_val_mem :
                  rs1_in_wb_ex  ? rf_wdata    :
