@@ -56,6 +56,13 @@ MRV32 currently consists of two primary components:
 - Precise exceptions with `ECALL`, `EBREAK` and `MRET` (no interrupts)
 - Verified instruction by instruction against the ISS and Spike, including the official `rv32ui` and `rv32mi` tests
 
+### RTL v1.3 – Faster Fetch and Memory Access
+
+- Same instructions, CSRs and traps as v1.2, with 29–43% fewer cycles on the benchmarks
+- Fetch unit that drops wrong-path instructions immediately
+- Static branch prediction: jumps and backward branches predicted taken
+- Loads and stores sent one cycle earlier
+
 See `HW/RTL/README.md` for the details of each version and `Tests/README.md` for running the tests.
 
 The v1.1 core has been validated against the current MRVBench suite (`vadd`, `memcpy`, and `dotprod`) and achieves an approximately 3× speedup over v1.0 on these benchmarks.

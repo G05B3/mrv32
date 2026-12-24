@@ -14,7 +14,7 @@ tests:
 
   # Unsupported instructions must stop the core. The frozen snapshots have known bugs here.
   # ebreak is a real instruction from v1.2 on (tested in the csr suite)
-  - {name: illegal_ebreak,   expect: illegal, reference: none, skip: [work, v1.2], xfail: {v1.1: illegal instructions are skipped in v1.1}, asm: "li x1, 5\n ebreak\n li x3, 7\n"}
+  - {name: illegal_ebreak,   expect: illegal, reference: none, only: [v1.0, v1.1], xfail: {v1.1: illegal instructions are skipped in v1.1}, asm: "li x1, 5\n ebreak\n li x3, 7\n"}
   - {name: illegal_zero,     expect: illegal, xfail: {v1.1: illegal instructions are skipped in v1.1}, asm: "li x1, 5\n .word 0\n li x3, 7\n"}
   - {name: illegal_mul,      expect: illegal, xfail: {v1.1: illegal instructions are skipped in v1.1}, asm: "li x1, 5\n .word 0x02208133\n li x3, 7\n"}
   - {name: illegal_mulh,     expect: illegal, xfail: {v1.0: funct field not checked by the decoder, v1.1: funct field not checked by the decoder}, asm: "li x1, 5\n .word 0x02209133\n li x3, 7\n"}

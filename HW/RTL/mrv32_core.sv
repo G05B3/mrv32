@@ -1,13 +1,15 @@
 //==============================================================================
-// Module: mrv32_core v1.2
+// Module: mrv32_core v1.3
 //------------------------------------------------------------------------------
 // Description:
 //   5-stage in-order pipelined RV32I core with Zicsr and machine-mode traps.
 //
 // Architecture:
 //   - RV32I + Zicsr, machine mode only, no interrupts
-//   - Branches, traps and mret are resolved in MEM: `redirect` flushes the
-//     younger instructions and restarts fetch at `redirect_target`
+//   - Static prediction in ID: JAL and backward branches are predicted taken
+//     and restart fetch right away
+//   - Mispredicted branches, JALR, traps and mret restart fetch from MEM:
+//     `redirect` flushes the younger instructions
 //   - Forwarding from MEM and WB to EX, load-use stall in ID
 //   - CSRs are read and written in MEM (see mrv32_csr)
 //
@@ -56,9 +58,13 @@ logic rf_wen;
 logic [4:0] rf_waddr;
 logic [31:0] rf_wdata;
 
-// Taken branch, trap or mret in MEM: flush younger instructions, refetch
+// Mispredicted branch, JALR, trap or mret in MEM: flush younger instructions, refetch
 logic        redirect;
 logic [31:0] redirect_target;
+
+// Predicted-taken branch or JAL in ID: refetch, nothing in the pipeline to flush
+logic        predict;
+logic [31:0] predict_target;
 
 logic stall;            // 1 => stall the pipeline (LSU busy)
 logic load_stall;       // load-use hazard: hold IF/ID, bubble into EX
@@ -68,7 +74,7 @@ logic true_instr_valid; // the instruction in MEM completes this cycle without t
 /** Fetch **/
 mrv32_fetch fetch(.clk(clk), .rst_n(rst_n), .a_rvalid(a_rvalid), .a_valid(a_valid), .a_addr(a_addr),
                 .a_wdata(a_wdata), .a_wstrb(a_wstrb), .a_rdata(a_rdata), .instr(instr_if), .pc(pc_if),
-                .instr_valid(instr_valid_fetch), .branch_target(redirect_target), .take_branch(redirect), .stall(stall | load_stall));
+                .instr_valid(instr_valid_fetch), .flush(redirect | predict), .flush_target(redirect ? redirect_target : predict_target), .stall(stall | load_stall));
 
 logic [64:0] reg_if_id;
 always_ff @(posedge clk) begin
@@ -101,6 +107,7 @@ logic [2:0] sys_op, sys_op_ex, sys_op_mem;
 logic csr_imm, csr_imm_ex;
 logic csr_wen, csr_wen_ex, csr_wen_mem;
 logic [31:0] instr_ex, instr_mem;
+logic pred_ex, pred_mem;
 
 logic [31:0] imm;
 
@@ -113,6 +120,14 @@ mrv32_decode decode(.instr(instr), .rs1_addr(rs1_addr), .rs2_addr(rs2_addr), .rd
 assign instr_valid_decode = iv_if_id & ~unsupported;
 assign mem_valid = mem_ren | mem_wen; // if either load or store then it's a mem op
 
+/** Branch prediction (ID) **/
+// Backward branches are usually loops. Misaligned targets are left for MEM, which traps.
+logic predict_taken;
+assign predict_target = pc_id + imm;
+assign predict_taken  = instr_valid_decode & !predict_target[1] &
+                        (((br_sel == BR_ALWAYS) & !is_jalr) | (br_sel[1] & imm[31]));
+assign predict        = predict_taken & !stall & !load_stall; // once, as it moves to EX
+
 logic load_unsigned_ex, is_jalr_ex;
 logic [4:0] rs1_addr_ex, rs2_addr_ex, rd_addr_ex;
 logic [3:0] aluop_ex;
@@ -120,7 +135,7 @@ logic [3:0] mem_wstrb_ex;
 logic alusrc_ex, mem_ren_ex, mem_wen_ex, reg_wen_ex, is_lui_ex, is_auipc_ex, mem_valid_ex, instr_valid_ex;
 logic [31:0] imm_ex;
 logic illegal_ex;
-logic [136:0] reg_id_ex;
+logic [137:0] reg_id_ex;
 // Stage Register between ID and EX
 always_ff @(posedge clk) begin
     if (!rst_n || redirect)
@@ -130,11 +145,12 @@ always_ff @(posedge clk) begin
     else if (load_stall)
         reg_id_ex <= 0;
     else
-        reg_id_ex <= {instr, sys_op, csr_imm, csr_wen, unsupported & iv_if_id, br_sel, is_jalr, is_auipc, pc_id, instr_valid_decode,
+        reg_id_ex <= {predict_taken, instr, sys_op, csr_imm, csr_wen, unsupported & iv_if_id, br_sel, is_jalr, is_auipc, pc_id, instr_valid_decode,
         load_unsigned, rs1_addr, rs2_addr, rd_addr, aluop, alusrc, mem_ren, mem_wen, mem_wstrb, reg_wen, is_lui, imm,
         mem_valid};
 end
 
+assign pred_ex = reg_id_ex[137];
 assign instr_ex = reg_id_ex[136:105];
 assign sys_op_ex = reg_id_ex[104:102];
 assign csr_imm_ex = reg_id_ex[101];
@@ -186,17 +202,18 @@ logic [3:0] mem_wstrb_mem;
 logic [31:0] alu_result_mem, imm_mem, rs2_mem;
 logic load_unsigned_mem, is_jalr_mem;
 logic illegal_mem;
-logic [182:0] reg_ex_mem;
+logic [183:0] reg_ex_mem;
 // Stage Register between EX and MEM
 always_ff @(posedge clk) begin
     if (!rst_n || redirect)
         reg_ex_mem <= 0;
     else if (!stall)
-        reg_ex_mem <= {instr_ex, sys_op_ex, csr_wen_ex, illegal_ex, br_sel_ex, is_jalr_ex, rs2_fwd, pc_ex, imm_ex, instr_valid_ex,
+        reg_ex_mem <= {pred_ex, instr_ex, sys_op_ex, csr_wen_ex, illegal_ex, br_sel_ex, is_jalr_ex, rs2_fwd, pc_ex, imm_ex, instr_valid_ex,
         load_unsigned_ex, rd_addr_ex, mem_ren_ex, mem_wen_ex, mem_wstrb_ex, reg_wen_ex, mem_valid_ex,
         alu_result};
 end
 
+assign pred_mem = reg_ex_mem[183];
 assign instr_mem = reg_ex_mem[182:151];
 assign sys_op_mem = reg_ex_mem[150:148];
 assign csr_wen_mem = reg_ex_mem[147];
@@ -257,10 +274,11 @@ end
 
 assign mret_mem = instr_valid_mem & (sys_op_mem == SYS_MRET);
 
-assign redirect        = trap | mret_mem | take_branch;
-assign redirect_target = trap     ? trap_vector :
-                         mret_mem ? mepc        :
-                                    jal_target;
+assign redirect        = trap | mret_mem | (take_branch != pred_mem);
+assign redirect_target = trap        ? trap_vector :
+                         mret_mem    ? mepc        :
+                         take_branch ? jal_target  :
+                                       pc_mem + 32'd4; // predicted taken, but was not
 
 /** CSR file (MEM) **/
 logic [2:0] csr_sys_op;

@@ -15,7 +15,9 @@
 // Works with every core version that keeps the internal signal names used in
 // the "Core probes" section.
 //==============================================================================
-module mrv_tb;
+module mrv_tb #(
+  parameter integer RD_LATENCY = 2   // memory read latency in cycles, at least 1
+);
   import mrv32_pkg::*;
 
   localparam logic [31:0] TOHOST_ADDR = 32'h10000010;
@@ -67,7 +69,7 @@ module mrv_tb;
     .illegal_instr(illegal_instr)
   );
 
-  dual_port_byte_mem #(.MEM_BYTES(MEM_BYTES), .ADDR_WIDTH(ADDR_WIDTH), .RD_LATENCY(2)) mem (
+  dual_port_byte_mem #(.MEM_BYTES(MEM_BYTES), .ADDR_WIDTH(ADDR_WIDTH), .RD_LATENCY(RD_LATENCY)) mem (
     .clk(clk), .rst_n(rst_n),
     .a_valid(a_valid), .a_addr(a_addr), .a_wdata(a_wdata), .a_wstrb(a_wstrb),
     .a_rdata(a_rdata), .a_rvalid(a_rvalid),
@@ -92,6 +94,19 @@ module mrv_tb;
   wire [31:0] store_data = core.rs2_mem;
   wire [3:0]  store_strb = core.mem_wstrb_mem;
 
+  // ---------------- Cycle breakdown ----------------
+  // Every cycle either retires an instruction or is lost to one of these. What is left
+  // over is lost to refetching after branches, jumps and traps (plus start-up).
+  integer load_stalls = 0, store_stalls = 0, use_stalls = 0;
+`ifdef HAS_LOAD_STALL  // pipelined cores (v1.1 and later)
+  always @(posedge clk) if (rst_n) begin
+    if (core.stall) begin
+      if (core.mem_ren_mem) load_stalls  = load_stalls + 1;
+      else                  store_stalls = store_stalls + 1;
+    end else if (core.load_stall && !`FLUSH_SIGNAL) use_stalls = use_stalls + 1;
+  end
+`endif
+
   // ---------------- Commit log ----------------
   logic        st_pending = 0;
   logic [31:0] st_addr, st_data, last_pc;
@@ -104,7 +119,8 @@ module mrv_tb;
       done = 1;
       $fdisplay(log_fd, "END %s", reason);
       $fclose(log_fd);
-      $display("\nMRV_STATS cycles=%0d instret=%0d", cycles, retired);
+      $display("\nMRV_STATS cycles=%0d instret=%0d load=%0d store=%0d load_use=%0d", cycles, retired,
+               load_stalls, store_stalls, use_stalls);
       $finish;
     end
   endtask

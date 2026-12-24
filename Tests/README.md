@@ -19,6 +19,12 @@ python3 Tests/mrvtest.py --help  # more options (-k filter, -n limit, --vcd, ...
 
 It exits with 1 if anything fails.
 
+Two options for performance work (pass them with `ARGS="..."` when using make):
+
+- `--profile` shows where the cycles go: load and store stalls, load-use stalls, and refetching after
+  branches, jumps and traps.
+- `--mem-latency N` changes the memory read latency (default 2). Results must stay correct for any N.
+
 A suite picks its reference (`reference:`), and `--ref spike` / `REF=spike` overrides it:
 
 ```bash
@@ -38,7 +44,7 @@ defaults:                    # apply to every test in this file
   max_instrs: 20000
   expect: tohost 0           # how the program must end
   reference: iss             # or spike, or none for self-checking tests (needs expect)
-  skip: [v1.0]               # cores that lack the feature
+  skip: [v1.0]               # cores that lack the feature (or `only:` to list the ones that run it)
 tests:
   - source: SW/Programs/MRVBench/*.c   # path or glob, from the repo root
     exclude: [vadd]
@@ -67,7 +73,7 @@ Everything goes to `build/` (ignored by git, removed by `make clean`):
 - `build/reports/<time>-<targets>.json`: all results of one invocation
 
 The hash covers what can change the simulation: program image, RTL, testbench, reference, Icarus
-version and instruction limit. Same hash, same experiment. Git commit, date and compiler version are stored in
+version, memory latency and instruction limit. Same hash, same experiment. Git commit, date and compiler version are stored in
 `result.json` but not hashed. Tests are always rerun; a rerun with the same hash overwrites its folder.
 
 ## riscv-tests

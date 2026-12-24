@@ -15,6 +15,7 @@ HW/
     ├── core_v1.0/
     ├── core_v1.1/
     ├── core_v1.2/
+    ├── core_v1.3/
     └── <current RTL sources>
 ```
 
@@ -207,6 +208,63 @@ See `Tests/README.md`.
 
 ---
 
+## v1.3 — Faster Fetch and Memory Access
+
+v1.3 has the same instructions, CSRs and traps as v1.2. It only changes how many cycles things take, and needs 29–43% fewer cycles than v1.2 on the benchmark suite.
+
+### Fetch
+
+`mrv32_fetch.sv` is rewritten. On a change of direction it empties its buffer and requests the new address in the same cycle. Responses to older requests are counted and dropped as they arrive, instead of travelling through the pipeline as bubbles.
+
+### Branch prediction
+
+Static prediction in ID, with no tables:
+
+- `JAL` and backward branches are predicted taken and restart fetch right away
+- forward branches are predicted not taken
+- `JALR` is not predicted
+
+MEM still resolves every branch and only redirects when the prediction was wrong.
+
+### Load-store unit
+
+Requests are sent in the first cycle in MEM instead of the second. Stores no longer stall.
+
+### Cost in cycles
+
+Cycles lost per event, measured with the default memory latency of 2:
+
+| Event | v1.2 | v1.3 |
+|---|---|---|
+| `JAL`, taken backward branch | 6–10 | 2 |
+| Taken forward branch, `JALR`, `MRET`, trap | 6–10 | 4 |
+| Backward branch that is not taken (loop exit) | 0 | 4 |
+| Load | 3 | 2 |
+| Store | 1 | 0 |
+| Load followed by an instruction that uses it | +1 | +1 |
+
+The v1.2 range depends on how full its fetch queue is; the benchmarks average 10. Loop exits are the one case that got slower.
+
+### Results
+
+CPI on the `benchmarks` suite (compiled without optimization):
+
+| Program | v1.0 | v1.2 | v1.3 |
+|---|---|---|---|
+| `dotprod` | 8.67 | 3.27 | 1.98 |
+| `memcpy` | 8.95 | 3.13 | 1.98 |
+| `vadd` | 9.13 | 2.79 | 1.97 |
+| `print1` | 8.75 | 3.62 | 2.07 |
+| `print2` | 8.92 | 3.63 | 2.18 |
+
+Loads are now the largest remaining cost. `make test SUITE=benchmarks ARGS=--profile` shows the breakdown.
+
+### Memory interface
+
+The fetch unit needs responses in order and at least one cycle after the request, so `instant_mem.sv` no longer works with this version. Memory latencies of 1, 2, 3, 4 and 7 cycles have been tested.
+
+---
+
 # Future Versions
 
 Future core versions will build incrementally on the current pipeline rather than replacing the architectural model wholesale.
@@ -214,7 +272,7 @@ Future core versions will build incrementally on the current pipeline rather tha
 Possible areas of evolution include:
 
 - deeper or more aggressive pipelining
-- improved branch handling
+- dynamic branch prediction
 - more complete forwarding and hazard optimization
 - caches and a more sophisticated memory hierarchy
 - higher-throughput memory interfaces

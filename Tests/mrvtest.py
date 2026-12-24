@@ -30,7 +30,7 @@ SUITES, BUILD = ROOT / "Tests/suites", ROOT / "build"
 PREFIX = os.environ.get("RISCV_PREFIX", "riscv64-unknown-elf-")
 TIMEOUT = 300  # seconds of wall time per tool invocation
 SPIKE_TIMEOUT = 60
-DEFAULTS = {"max_instrs": 20000, "cflags": [], "xfail": None, "expect": None, "reference": "iss", "skip": []}
+DEFAULTS = {"max_instrs": 20000, "cflags": [], "xfail": None, "expect": None, "reference": "iss", "skip": [], "only": []}
 REFERENCES = ("iss", "spike", "none")
 # Spike has its own devices in the first pages, so its programs are linked here and the
 # RTL gets a jump from the reset address.
@@ -196,7 +196,7 @@ def find_spike():
     return {"path": Path(path), "hash": key, "dtb": dtb}
 
 
-def build_core(core):
+def build_core(core, latency):
     d = RTL if core == "work" else RTL / f"core_{core}"
     if not d.is_dir():
         d = Path(core).resolve()
@@ -207,15 +207,20 @@ def build_core(core):
     srcs = [pkg, *middle, top, RTL / "mem_dual_port.sv", RTL / "peripherals.sv", SIM / "mrv_tb.sv"]
     version = subprocess.run(["iverilog", "-V"], capture_output=True, text=True).stdout.split("\n")[0] \
         if shutil.which("iverilog") else ""
-    key = digest(*srcs, version)
+    source = top.read_text()
+    defines = []
+    if "load_stall" in source:
+        flush = "redirect" if "redirect" in source else "take_branch"
+        defines = ["-DHAS_LOAD_STALL", f"-DFLUSH_SIGNAL=core.{flush}"]
+    key = digest(*srcs, version, latency, *defines)
     out = BUILD / "rtl" / key[:12] / "sim.vvp"
     if not out.exists():
         out.parent.mkdir(parents=True, exist_ok=True)
         tmp = out.with_suffix(f".{os.getpid()}")
-        sh(["iverilog", "-g2012", "-s", "mrv_tb", "-o", tmp, *srcs])
+        sh(["iverilog", "-g2012", "-s", "mrv_tb", f"-Pmrv_tb.RD_LATENCY={latency}", *defines, "-o", tmp, *srcs])
         tmp.rename(out)
     label = core if d.is_relative_to(RTL) else d.name
-    return {"path": out, "hash": key, "name": label, "iverilog": version}
+    return {"path": out, "hash": key, "name": label, "iverilog": version, "profile": bool(defines)}
 
 
 def compile_program(test):
@@ -366,8 +371,9 @@ def run_reference(kind, ref, d, max_instrs):
 def run_one(test, core, refs, args, git):
     kind = test["reference"]
     ref = refs[kind]
-    settings = {"max_instrs": args.max_instrs or test["max_instrs"], "reference": kind}
-    max_cycles = settings["max_instrs"] * 60 + 1000
+    settings = {"max_instrs": args.max_instrs or test["max_instrs"], "reference": kind,
+                "mem_latency": args.mem_latency}
+    max_cycles = settings["max_instrs"] * (60 + 10 * args.mem_latency) + 1000
     key = digest(test["image"], core["hash"], ref["hash"], json.dumps(settings, sort_keys=True))
     d = BUILD / "runs" / test["name"] / f"{core['name']}-{key[:12]}"
     xfail = test["xfail"]
@@ -390,9 +396,12 @@ def run_one(test, core, refs, args, git):
             plus.append("+VCD=wave.vcd")
         r = sh(["vvp", "-n", core["path"], *plus], cwd=d)
         (d / "rtl.out").write_text(r.stdout + r.stderr)
-        if m := re.search(r"MRV_STATS cycles=(\d+) instret=(\d+)", r.stdout):
-            cycles, instret = map(int, m.groups())
+        if m := re.search(r"MRV_STATS cycles=(\d+) instret=(\d+) load=(\d+) store=(\d+) load_use=(\d+)", r.stdout):
+            cycles, instret, load, store, use = map(int, m.groups())
             stats = {"cycles": cycles, "instret": instret, "cpi": round(cycles / max(instret, 1), 3)}
+            if core["profile"]:
+                stats["lost"] = {"load": load, "store": store, "load_use": use,
+                                 "refetch": cycles - instret - load - store - use}
         detail = compare(None if kind == "none" else d / "ref.log", d / "rtl.log", test["expect"], kind == "spike")
         status = "FAIL" if detail else "PASS"
         if xfail:
@@ -426,7 +435,7 @@ def provenance():
 BAD = {"FAIL", "ERROR", "XPASS"}
 
 
-def report(results, cores, label, verbose):
+def report(results, cores, label, verbose, profile):
     by_test = {}
     for r in results:
         by_test.setdefault(r["test"], {})[r["core"]] = r
@@ -441,6 +450,16 @@ def report(results, cores, label, verbose):
                 continue
             cells.append(f"{r['status']:<5} " + (f"CPI {r['cpi']:>5.2f}" if "cpi" in r else ""))
         print(f"{t:{width}}" + "".join(f"  {x:>18}" for x in cells))
+
+    if profile:
+        print("\nWhere the cycles go (% of all cycles; refetch = after branches, jumps and traps)")
+        print(f"{'':{width}}  {'core':<8}{'cycles':>9}{'instrs':>9}{'load':>8}{'store':>8}{'load-use':>10}{'refetch':>9}")
+        for r in results:
+            if "lost" in r:
+                pct = lambda n: f"{100 * n / r['cycles']:.0f}%"
+                lost = r["lost"]
+                print(f"{r['test']:{width}}  {r['core']:<8}{r['cycles']:>9}{pct(r['instret']):>9}{pct(lost['load']):>8}"
+                      f"{pct(lost['store']):>8}{pct(lost['load_use']):>10}{pct(lost['refetch']):>9}")
 
     shown = BAD | ({"XFAIL"} if verbose else set())
     for r in results:
@@ -469,11 +488,15 @@ def main():
     ap.add_argument("-n", "--max-instrs", type=int, help="override the instruction limit")
     ap.add_argument("-j", "--jobs", type=int, default=max(1, (os.cpu_count() or 2) - 1))
     ap.add_argument("-v", "--verbose", action="store_true", help="also explain expected failures")
+    ap.add_argument("--profile", action="store_true", help="show where the cycles go (v1.1 and later)")
+    ap.add_argument("--mem-latency", type=int, default=2, metavar="N", help="memory read latency (default: 2)")
     ap.add_argument("--vcd", action="store_true", help="write wave.vcd in each run folder")
     ap.add_argument("--wave", action="store_true", help="like --vcd, then open GTKWave (single run only)")
     ap.add_argument("--list", action="store_true", help="list the available suites")
     args = ap.parse_args()
 
+    if args.mem_latency < 1:
+        raise TestError("--mem-latency must be at least 1")
     if args.list or not args.targets:
         for p in sorted(SUITES.glob("*.yaml")):
             print(f"{p.stem:14} {(yaml.safe_load(p.read_text()) or {}).get('description', '')}")
@@ -503,7 +526,7 @@ def main():
         tests = [t if t["reference"] == "none" or t["expect"] == "illegal" else {**t, "reference": args.ref}
                  for t in tests]
 
-    git, built = provenance(), [build_core(c) for c in cores]
+    git, built = provenance(), [build_core(c, args.mem_latency) for c in cores]
     makers = {"iss": build_iss, "spike": find_spike, "none": lambda: {"hash": ""}}
     refs = {k: makers[k]() for k in {t["reference"] for t in tests}}
     names = [c["name"] for c in built]
@@ -512,10 +535,10 @@ def main():
     with cf.ThreadPoolExecutor(max(1, args.jobs)) as pool:
         tests = list(pool.map(compile_program, tests))
         results = list(pool.map(lambda tc: run_one(tc[0], tc[1], refs, args, git),
-                                [(t, c) for t in tests for c in built if c["name"] not in t["skip"]]))
+                                [(t, c) for t in tests for c in built if c["name"] not in t["skip"] and (not t["only"] or c["name"] in t["only"])]))
     if not results:
         raise TestError("every selected test is skipped on this core")
-    report(results, names, "+".join(args.targets), args.verbose)
+    report(results, names, "+".join(args.targets), args.verbose, args.profile)
 
     if args.vcd:
         for r in results:

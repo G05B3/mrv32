@@ -61,7 +61,17 @@ def generate(seed, length, csr=False):
         out += ["    la x11, handler", "    csrw mtvec, x11", "    csrwi minstret, 0", "    csrwi minstreth, 0"]
     out.append("    li x10, 0x18000")  # RAM on both the RTL and Spike
     out += [f"    li x{i}, {r.getrandbits(32) - 2**31}" for i in range(1, 10)]
+    loop_starts = {}
     for i in range(length):
+        # Every so often, a short counted loop over the next few instructions. x17 is only
+        # used here. Branches may jump into a loop: x17 <= 0 leaves it at the bottom.
+        if not loop_starts and r.random() < .06:
+            size = r.randint(1, 8)
+            if i + size < length:
+                loop_starts[i + size] = i
+                out.append(f"    li x17, {r.randint(1, 6)}\nB{i}:")
+        if i in loop_starts:
+            out.append(f"    addi x17, x17, -1\n    bgtz x17, B{loop_starts.pop(i)}")
         target = f"L{min(length, i + r.randint(1, 5))}"  # forward only: always terminates
         if csr and r.random() < .3:
             out.append(f"L{i}:\n    {system_instruction(r, reg, target)}")

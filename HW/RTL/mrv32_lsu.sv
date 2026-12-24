@@ -1,5 +1,5 @@
 //==============================================================================
-// Module: mrv32_lsu v1.1
+// Module: mrv32_lsu v1.3
 //------------------------------------------------------------------------------
 // Description:
 //   Load-Store Unit for RV32I.
@@ -13,14 +13,15 @@
 //   - Blocking memory interface
 //
 // Operation:
-//   - Multi-cycle FSM (IDLE → ISSUE → WAIT_RD)
+//   - The request is sent in the first cycle in MEM (IDLE)
+//   - Stores complete in that cycle, loads wait for the data (WAIT_RD)
 //   - Asserts lsu_done when memory operation completes
 //
 // Notes:
 //   This unit stalls the entire core during memory transactions.
 //
 // Author: Martim Bento
-// Date  : 06/10/2026
+// Date  : 24/12/2026
 //==============================================================================
 
 module mrv32_lsu (
@@ -109,9 +110,10 @@ module mrv32_lsu (
   end
 
   // ----------------------------
-  // FSM: IDLE -> ISSUE -> WAIT_RD
+  // FSM: requests are issued in IDLE, as soon as the instruction reaches MEM.
+  // Stores finish in that cycle; loads wait for the data.
   // ----------------------------
-  typedef enum logic [1:0] {IDLE, ISSUE, WAIT_RD} state_t;
+  typedef enum logic {IDLE, WAIT_RD} state_t;
   state_t state, state_n;
 
   logic [31:0] addr_q;
@@ -126,11 +128,7 @@ module mrv32_lsu (
     state_n  = state;
 
     case (state)
-      IDLE: begin
-        if (mem_valid) state_n = ISSUE;
-      end
-
-      ISSUE: begin
+      IDLE: if (mem_valid) begin
         if (!ram_hit) begin
           lsu_done = 1'b1;
           state_n  = IDLE;
@@ -203,13 +201,13 @@ module mrv32_lsu (
     end else begin
       state <= state_n;
 
-      if (state == ISSUE && mem_ren && ram_hit && !ld_misaligned) begin
+      if (state == IDLE && mem_valid && mem_ren && ram_hit && !ld_misaligned) begin
         addr_q     <= eff_addr;
         wstrb_q    <= mem_wstrb;
         unsigned_q <= load_unsigned;
       end
 
-      if (state == ISSUE && mem_ren && (!ram_hit || ld_misaligned))
+      if (state == IDLE && mem_valid && mem_ren && (!ram_hit || ld_misaligned))
         load_data_q <= 32'd0;
 
       if (state == WAIT_RD && b_rvalid)

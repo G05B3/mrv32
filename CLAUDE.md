@@ -10,9 +10,9 @@ The Roadmap and Long-Term Goals in `README.md` are loose ideas, not decisions. D
 ## Layout
 
 - `HW/RTL/*.sv`: the **working copy** of the core; edit here.
-- `HW/RTL/core_v1.0/`, `core_v1.1/`, `core_v1.2/`: frozen snapshots for comparison; don't edit. New RTL features become a new `core_v<version>` snapshot with a section in `HW/RTL/README.md`.
+- `HW/RTL/core_v1.0/`, `core_v1.1/`, `core_v1.2/`, `core_v1.3/`: frozen snapshots for comparison; don't edit. New RTL features become a new `core_v<version>` snapshot with a section in `HW/RTL/README.md`.
 - `HW/RTL/mem_dual_port.sv`, `peripherals.sv`: simulation memory (2-cycle reads) and UART/TOHOST model, shared by all core versions.
-- `HW/RTL/instant_mem.sv`: zero-latency alternative that defines the same module name; never compile both.
+- `HW/RTL/instant_mem.sv`: zero-latency alternative that defines the same module name; never compile both. Does not work with v1.3.
 - `Tests/`: test runner (`mrvtest.py`), YAML suites, random program generator. Format described in `Tests/README.md`.
 - `HW/Sim/mrv_tb.sv`: the testbench the runner uses. The rest of `HW/Sim/` is older testbenches and prebuilt hex programs.
 - `SW/Programs/MRVBench/`: C benchmarks (`vadd`, `memcpy`, `dotprod`). `SW/Programs/SimpleBench/`: small assembly/C tests.
@@ -25,8 +25,9 @@ The Roadmap and Long-Term Goals in `README.md` are loose ideas, not decisions. D
 - v1.0: one instruction in flight. v1.1: 5-stage in-order pipeline (IF/ID/EX/MEM/WB) with MEM->EX and WB->EX forwarding, a load-use stall, and branches/jumps resolved in MEM.
 - v1.2: same pipeline; CSR accesses, exceptions and `mret` happen in MEM and share the branch flush (`redirect`).
 - The register file is read in EX, not ID.
-- The LSU is a blocking FSM (IDLE/ISSUE/WAIT_RD) that stalls the pipeline.
-- Fetch has an 8-entry queue. A taken branch marks its entries unwanted, but they still drain one by one as bubbles.
+- The LSU is blocking: loads stall the pipeline until the data arrives. From v1.3 on, requests are sent in the first MEM cycle and stores do not stall.
+- v1.3 fetch: a flush empties the buffer and refetches in the same cycle, dropping stale responses. JAL and backward branches are predicted taken in ID (`predict`); MEM fixes mispredictions (`redirect`). Up to v1.2, wrong-path entries drained one by one.
+- Bubbles must be real NOPs: the hazard logic uses the decoded fields without checking the valid bit.
 - Memory map: 1 MiB RAM at `0x00000000` (reset PC is 0); UART TX `0x10000000`; TOHOST `0x10000010` (a word write ends the simulation with that exit code). The source of truth is `SW/Link/memmap.mk`, but the RTL repeats the values in `mrv32_pkg.sv`, `mrv32_core.sv` and `peripherals.sv`.
 
 ## Tools
@@ -44,6 +45,7 @@ make test SUITE=benchmarks CORES="v1.0 work" # compare core versions
 make run PROG=dotprod                        # one program, by name or path
 make run PROG=x.s REF=spike                  # ... compared with Spike instead of the ISS (needed for CSRs/traps)
 make wave PROG=hazard1                       # ... and open GTKWave
+make test SUITE=benchmarks ARGS=--profile    # where the cycles go
 ```
 
 Run `make test` after any RTL or ISS change. It compares ISS and RTL at every retired instruction and exits non-zero on failure. On first use, suites download the pinned riscv-tests and build Spike (several minutes).
