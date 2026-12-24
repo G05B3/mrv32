@@ -382,9 +382,9 @@ assign load_stall = mem_ren_ex & (rd_addr_ex != 5'd0) &
 logic [31:0] rs1_fwd, rs2_fwd, fwd_val_ex, fwd_val_mem;
 
 // fwd_rs1_ex => producer is in MEM => use br_sel_mem
-logic [31:0] wb_data_mem;
-assign wb_data_mem = mem_ren_mem ? load_data : result_mem;
-assign fwd_val_ex  = (br_sel_mem == BR_ALWAYS) ? pc_mem + 32'd4 : wb_data_mem;
+// Never a load: load_stall keeps its consumers out of EX until the load is in WB.
+// Forwarding load_data here would only add a long, unused path from memory to the ALU.
+assign fwd_val_ex  = (br_sel_mem == BR_ALWAYS) ? pc_mem + 32'd4 : result_mem;
 
 // fwd_rs1_mem => producer is in WB => rf_wdata already correct
 assign fwd_val_mem = rf_wdata;
