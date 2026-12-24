@@ -1,0 +1,7 @@
+description: Official riscv-tests for RV32I user level (needs `make riscv-tests`)
+defaults:
+  expect: tohost 0
+tests:
+  - source: third_party/riscv-tests/isa/rv32ui/*.S
+    # fence/fence_i: not implemented; ma_data: misaligned accesses are not supported
+    exclude: [fence, fence_i, ma_data]

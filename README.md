@@ -55,6 +55,8 @@ The v1.1 core has been validated against the current MRVBench suite (`vadd`, `me
 
 ## Roadmap
 
+WARNING: Most are just ideas, not really decided steps; they may be rewritten, ignored or changed along the way if more fun or promising ideas arise
+
 ### Version 2.0
 
 - Memory hierarchy and cache integration

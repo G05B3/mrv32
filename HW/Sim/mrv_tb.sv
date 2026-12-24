@@ -1,0 +1,142 @@
+//==============================================================================
+// Testbench: mrv_tb
+//------------------------------------------------------------------------------
+// Runs one program and writes a commit log: one line per retired instruction,
+// in the same format as `mrv_iss --commit-log`, so the two can be compared
+// line by line. Driven by Tests/mrvtest.py.
+//
+//   <pc> [x<rd>=<value>] [mem<size>[<addr>]=<value>]
+//   END <tohost <code> | loop | illegal | limit | hang | timeout>
+//   (hang: nothing retired for HANG_CYCLES cycles)
+//
+// Plusargs: PROG=<hex> LOG=<file> MAX_INSTRS=<n> MAX_CYCLES=<n> VCD=<file>
+//
+// Works with every core version that keeps the internal signal names used in
+// the "Core probes" section.
+//==============================================================================
+module mrv_tb;
+  import mrv32_pkg::*;
+
+  localparam logic [31:0] TOHOST_ADDR = 32'h10000010;
+  localparam integer      HANG_CYCLES = 2000;
+
+  // ---------------- Arguments ----------------
+  string  prog, log_path, vcd_path;
+  integer max_instrs = 20000;
+  integer max_cycles = 1000000;
+  integer log_fd;
+
+  logic clk = 0;
+  logic rst_n = 0;
+  always #5 clk = ~clk;
+
+  initial begin
+    if (!$value$plusargs("PROG=%s", prog))    $fatal(1, "missing +PROG");
+    if (!$value$plusargs("LOG=%s", log_path)) $fatal(1, "missing +LOG");
+    void'($value$plusargs("MAX_INSTRS=%d", max_instrs));
+    void'($value$plusargs("MAX_CYCLES=%d", max_cycles));
+    if ($value$plusargs("VCD=%s", vcd_path)) begin
+      $dumpfile(vcd_path);
+      $dumpvars(0, mrv_tb);
+    end
+    log_fd = $fopen(log_path, "w");
+    if (log_fd == 0) $fatal(1, "cannot open log");
+    #1 $readmemh(prog, mem.mem);  // after the memory's own zero-fill
+    repeat (5) @(posedge clk);
+    #1 rst_n = 1;
+  end
+
+  // ---------------- DUT ----------------
+  logic                  a_valid, a_rvalid, b_valid, b_rvalid;
+  logic [ADDR_WIDTH-1:0] a_addr, b_addr;
+  logic [31:0]           a_wdata, a_rdata, b_wdata, b_rdata;
+  logic [3:0]            a_wstrb, b_wstrb;
+  logic                  illegal_instr, periph_valid, tohost_fired;
+  logic [31:0]           periph_addr, periph_wdata;
+
+  mrv32_core core (
+    .clk(clk), .rst_n(rst_n),
+    .a_valid(a_valid), .a_addr(a_addr), .a_wdata(a_wdata), .a_wstrb(a_wstrb),
+    .a_rdata(a_rdata), .a_rvalid(a_rvalid),
+    .b_valid(b_valid), .b_addr(b_addr), .b_wdata(b_wdata), .b_wstrb(b_wstrb),
+    .b_rdata(b_rdata), .b_rvalid(b_rvalid),
+    .periph_valid(periph_valid), .periph_addr(periph_addr), .periph_wdata(periph_wdata),
+    .illegal_instr(illegal_instr)
+  );
+
+  dual_port_byte_mem #(.MEM_BYTES(MEM_BYTES), .ADDR_WIDTH(ADDR_WIDTH), .RD_LATENCY(2)) mem (
+    .clk(clk), .rst_n(rst_n),
+    .a_valid(a_valid), .a_addr(a_addr), .a_wdata(a_wdata), .a_wstrb(a_wstrb),
+    .a_rdata(a_rdata), .a_rvalid(a_rvalid),
+    .b_valid(b_valid), .b_addr(b_addr), .b_wdata(b_wdata), .b_wstrb(b_wstrb),
+    .b_rdata(b_rdata), .b_rvalid(b_rvalid)
+  );
+
+  sim_peripherals periph (
+    .clk(clk), .periph_valid(periph_valid), .periph_addr(periph_addr),
+    .periph_wdata(periph_wdata), .tohost_fired(tohost_fired)
+  );
+
+  // ---------------- Core probes ----------------
+  wire        retire     = core.instr_accept;
+  wire [31:0] retire_pc  = core.pc_wb;
+  wire        rd_wen     = core.rf_wen;
+  wire [4:0]  rd_addr    = core.rf_waddr;
+  wire [31:0] rd_data    = core.rf_wdata;
+  // Stores complete in MEM, one stage before they retire
+  wire        store_done = core.instr_valid_mem && core.mem_wen_mem && core.lsu_done;
+  wire [31:0] store_addr = core.alu_result_mem;
+  wire [31:0] store_data = core.rs2_mem;
+  wire [3:0]  store_strb = core.mem_wstrb_mem;
+
+  // ---------------- Commit log ----------------
+  logic        st_pending = 0;
+  logic [31:0] st_addr, st_data, last_pc;
+  integer      st_size;
+  integer      cycles = 0, retired = 0, idle = 0;
+  logic        done = 0;
+
+  task finish_run(input string reason);
+    if (!done) begin
+      done = 1;
+      $fdisplay(log_fd, "END %s", reason);
+      $fclose(log_fd);
+      $display("\nMRV_STATS cycles=%0d instret=%0d", cycles, retired);
+      $finish;
+    end
+  endtask
+
+  always @(posedge clk) if (rst_n && !done) begin
+    cycles = cycles + 1;
+    idle   = retire ? 0 : idle + 1;
+
+    if (retire) begin
+      retired = retired + 1;
+      $fwrite(log_fd, "%08x", retire_pc);
+      if (rd_wen)     $fwrite(log_fd, " x%0d=%08x", rd_addr, rd_data);
+      if (st_pending) $fwrite(log_fd, " mem%0d[%08x]=%08x", st_size, st_addr, st_data);
+      $fwrite(log_fd, "\n");
+
+      if (st_pending && st_addr == TOHOST_ADDR && st_size == 4)
+        finish_run($sformatf("tohost %0d", st_data));
+      else if (retired > 1 && retire_pc == last_pc) finish_run("loop");
+      else if (retired >= max_instrs) finish_run("limit");
+      last_pc    = retire_pc;
+      st_pending = 0;
+    end
+
+    if (illegal_instr)             finish_run("illegal");
+    else if (idle >= HANG_CYCLES)  finish_run("hang");
+    else if (cycles >= max_cycles) finish_run("timeout");
+
+    if (store_done) begin
+      st_pending = 1;
+      st_addr    = store_addr;
+      case (store_strb)
+        WSTRB_B: begin st_size = 1; st_data = {24'd0, store_data[7:0]};  end
+        WSTRB_H: begin st_size = 2; st_data = {16'd0, store_data[15:0]}; end
+        default: begin st_size = 4; st_data = store_data;                end
+      endcase
+    end
+  end
+endmodule

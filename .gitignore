@@ -1,1 +1,8 @@
 mrv_iss
+build/
+third_party/
+__pycache__/
+*.elf
+*.vcd
+HW/Sim/sim
+HW/Sim/validation.hex

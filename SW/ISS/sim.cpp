@@ -1,5 +1,6 @@
 #include <algorithm>
 #include <cstdint>
+#include <cstdio>
 #include <fstream>
 #include <vector>
 #include <unordered_set>
@@ -60,6 +61,10 @@ static void print_help()
                  "      Dump several statistics at the end of the simulation\n"
                  "  --dump-instrs\n\n"
                  "      Show instructions in the ELF in order\n"
+                 "  --commit-log=<file>\n"
+                 "      Write one line per retired instruction (same format as HW/Sim/mrv_tb.sv)\n\n"
+                 "  --halt-on-loop\n"
+                 "      Stop when the same PC executes twice in a row (jump to itself)\n\n"
                  "Examples:\n"
                  "  mrv_iss test.elf\n"
                  "  mrv_iss --trace=true --max-steps=10000 test.elf\n"
@@ -74,6 +79,8 @@ struct Config
     bool trace = false;
     bool dump_instrs = false;
     bool show_stats = true;
+    bool halt_on_loop = false;  // stop when an instruction jumps to itself
+    string commit_log;          // per-retired-instruction log (empty = off)
 
     DumpMode show_memory = DumpMode::NONE;
     DumpMode show_rf = DumpMode::NONE;
@@ -114,6 +121,14 @@ Config parse_args(int argc, char **argv)
         else if (a == "--show-stats=false")
         {
             cfg.show_stats = false;
+        }
+        else if (a == "--halt-on-loop")
+        {
+            cfg.halt_on_loop = true;
+        }
+        else if (starts_with(a, "--commit-log="))
+        {
+            cfg.commit_log = a.substr(13);
         }
         else if (starts_with(a, "--max-steps="))
         {
@@ -295,6 +310,7 @@ public:
             exit_requested = true;
             exit_value = val;
             tohost_written_this_step = true;
+            step_writes.push_back({addr, 4, val});
             return; // don't store in RAM
         }
         store8_raw(addr + 0, (uint8_t)((val >> 0) & 0xFF));
@@ -1279,6 +1295,25 @@ static void dump_rf_all(const RegisterFile &rf)
     std::cout << "\n";
 }
 
+// One line per retired instruction. Must match the format printed by HW/Sim/mrv_tb.sv.
+static void log_commit(ofstream &log, uint32_t pc, const RegisterFile &rf, const Memory &mem)
+{
+    char buf[64];
+    snprintf(buf, sizeof(buf), "%08x", pc);
+    log << buf;
+    for (const auto &w : rf.get_step_writes())
+    {
+        snprintf(buf, sizeof(buf), " x%d=%08x", w.first, w.second);
+        log << buf;
+    }
+    for (const auto &w : mem.get_step_writes())
+    {
+        snprintf(buf, sizeof(buf), " mem%u[%08x]=%08x", w.size, w.addr, w.value);
+        log << buf;
+    }
+    log << "\n";
+}
+
 /************************************************************************************/
 
 int main(int argc, char **argv)
@@ -1334,27 +1369,56 @@ int main(int argc, char **argv)
     }
     else
     {
+        ofstream commit_log;
+        if (!cfg.commit_log.empty())
+        {
+            commit_log.open(cfg.commit_log);
+            if (!commit_log)
+            {
+                cerr << "Cannot open commit log: " << cfg.commit_log << "\n";
+                return 1;
+            }
+        }
+        string end_reason = "limit";
+        uint32_t prev_pc = 0;
+
         for (uint64_t steps = 0; steps < cfg.max_steps; steps++)
         {
             // stop if PC leaves exec range
             if (!(cpu.pc >= code.lo && cpu.pc + 3 < code.hi))
             {
                 cerr << "PC left executable range: 0x" << hex << cpu.pc << "\n";
+                end_reason = "left-text";
                 break;
             }
 
             mem.begin_step(); // NEW: clear per-step write log
+            cpu.rf.begin_step();
+            const uint32_t step_pc = cpu.pc;
             if (!cpu.step(mem, cfg))
+            {
+                end_reason = "illegal";
                 break;
+            }
+            if (commit_log.is_open())
+                log_commit(commit_log, step_pc, cpu.rf, mem);
 
             if (mem.has_exit())
             {
+                end_reason = "tohost " + to_string(mem.exit_code());
                 if (cfg.trace)
                 {
                     cout << "\033[1;31mTOHOST EXIT:\033[0;0m " << dec << mem.exit_code() << "\n";
                 }
                 break;
             }
+
+            if (cfg.halt_on_loop && steps > 0 && step_pc == prev_pc)
+            {
+                end_reason = "loop";
+                break;
+            }
+            prev_pc = step_pc;
 
             /*** When tracing dump requested memory ***/
             if (cfg.trace)
@@ -1374,6 +1438,9 @@ int main(int argc, char **argv)
                 }
             }
         }
+
+        if (commit_log.is_open())
+            commit_log << "END " << end_reason << "\n";
 
         /*** Final dumping rules ***/
         if (cfg.show_memory == DumpMode::USED)

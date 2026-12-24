@@ -1,0 +1,56 @@
+# MRV32
+
+A from-scratch RV32I processor, built as a learning project (computer architecture, RTL, verification). Architectural clarity matters more than performance. It has two halves:
+
+- **ISS** (`SW/ISS/sim.cpp`): single-file C++17 instruction set simulator, the golden reference.
+- **RTL** (`HW/RTL/`): SystemVerilog core, checked against the ISS.
+
+The Roadmap and Long-Term Goals in `README.md` are loose ideas, not decisions. Don't treat them as requirements or design towards them unless asked.
+
+## Layout
+
+- `HW/RTL/*.sv`: the **working copy** of the core; edit here.
+- `HW/RTL/core_v1.0/`, `core_v1.1/`: frozen snapshots for comparison; don't edit. The working copy is v1.1 plus illegal-instruction fixes.
+- `HW/RTL/mem_dual_port.sv`, `peripherals.sv`: simulation memory (2-cycle reads) and UART/TOHOST model, shared by all core versions.
+- `HW/RTL/instant_mem.sv`: zero-latency alternative that defines the same module name; never compile both.
+- `Tests/`: test runner (`mrvtest.py`), YAML suites, random program generator. Format described in `Tests/README.md`.
+- `HW/Sim/mrv_tb.sv`: the testbench the runner uses. The rest of `HW/Sim/` is older testbenches and prebuilt hex programs.
+- `SW/Programs/MRVBench/`: C benchmarks (`vadd`, `memcpy`, `dotprod`). `SW/Programs/SimpleBench/`: small assembly/C tests.
+- `SW/Lib/`: header-only bare-metal I/O (`mrv_printf`, `mrv_exit`). `SW/Link/`: `crt0.s`, linker script, memory map.
+- `HW/Synth`, `HW/Phys`: README placeholders only.
+
+## Architecture
+
+- RV32I without FENCE, ECALL, EBREAK or CSRs. No M extension: C code uses `-march=rv32i -mabi=ilp32` and gets multiply/divide from `-lgcc`.
+- v1.0: one instruction in flight. v1.1: 5-stage in-order pipeline (IF/ID/EX/MEM/WB) with MEM->EX and WB->EX forwarding, a load-use stall, and branches/jumps resolved in MEM.
+- The register file is read in EX, not ID.
+- The LSU is a blocking FSM (IDLE/ISSUE/WAIT_RD) that stalls the pipeline.
+- Fetch has an 8-entry queue. A taken branch marks its entries unwanted, but they still drain one by one as bubbles.
+- Memory map: 1 MiB RAM at `0x00000000` (reset PC is 0); UART TX `0x10000000`; TOHOST `0x10000010` (a word write ends the simulation with that exit code). The source of truth is `SW/Link/memmap.mk`, but the RTL repeats the values in `mrv32_pkg.sv`, `mrv32_core.sv` and `peripherals.sv`.
+
+## Tools
+
+Needs `iverilog`, `g++`, `make`, `python3` with PyYAML, and `riscv64-unknown-elf-gcc` (plus its binutils). `gtkwave` is for waveforms. On Ubuntu/Mint: `sudo apt install iverilog gtkwave g++ make python3-yaml gcc-riscv64-unknown-elf`. No RISC-V libc is needed.
+
+## Commands
+
+Run from the repo root. Everything is written to `build/`.
+
+```bash
+make test                                    # all suites on the working copy (~20 s)
+make test SUITE=directed                     # one suite; `make suites` lists them
+make test SUITE=benchmarks CORES="v1.0 work" # compare core versions
+make run PROG=dotprod                        # one program, by name or path
+make wave PROG=hazard1                       # ... and open GTKWave
+```
+
+Run `make test` after any RTL or ISS change. It compares ISS and RTL at every retired instruction and exits non-zero on failure. `all` and `rv32ui` download the pinned riscv-tests on first use.
+
+## Gotchas
+
+- The commit-log format is produced in two places that must match: `log_commit` in `SW/ISS/sim.cpp` and `HW/Sim/mrv_tb.sv`.
+- `mrv_tb.sv` reads internal core signals (its "Core probes" section), so renaming those in the core breaks it.
+- `test3.s` and `test7.s` are expected failures: they use the MMIO region as RAM. The ISS stores and returns that data, while the RTL returns 0 for MMIO loads.
+- The frozen snapshots have known illegal-instruction bugs, marked `xfail` in `Tests/suites/directed.yaml`: v1.1 never stops on them, and v1.0 misses encodings with a bad `funct3`/`funct7`.
+- `SW/ISS/Makefile` regenerates the memory map header into `SW/ISS/include/` (lowercase), but the tracked one that everything uses is `SW/ISS/Include/`. After changing `memmap.mk`, copy it over.
+- Stale, ignore: `core_tb.sv`, `lsu_tb`, `mem_tb`, `validate.sv`, and `HW/RTL/full.sv` (all sources pasted together for sharing with an AI chat).

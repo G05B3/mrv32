@@ -1,0 +1,6 @@
+description: MRVBench and print programs, for correctness and CPI
+defaults:
+  expect: tohost 0
+tests:
+  - source: SW/Programs/MRVBench/*.c
+  - source: SW/Programs/SimpleBench/*.c

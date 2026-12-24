@@ -275,7 +275,8 @@ mrv32_wb wb(.wb_valid(instr_valid_wb), .reg_wen_in(reg_wen_wb), .mem_ren_in(mem_
             .pc_in(pc_wb), .instr_accept(instr_accept), .rf_wen(rf_wen), .rf_waddr(rf_waddr), .rf_wdata(rf_wdata));
 
 // An illegal instruction reached WB stage!
-assign illegal_instr = illegal_wb & instr_valid_wb;
+// (illegal_wb already implies a valid fetch; instr_valid_wb is 0 for unsupported instructions)
+assign illegal_instr = illegal_wb;
 
 logic fwd_rs1_ex, fwd_rs2_ex, fwd_rs1_mem, fwd_rs2_mem, load_stall;
 

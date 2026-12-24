@@ -1,0 +1,29 @@
+description: Small hand-written hazard, instruction and illegal-instruction tests
+defaults:
+  expect: loop
+tests:
+  - source: SW/Programs/SimpleBench/*.s
+    exclude: [hazard3, test3, test7]
+  - source: SW/Programs/SimpleBench/hazard3.s  # loops over several instructions forever
+    expect: limit
+    max_instrs: 200
+  - source: SW/Programs/SimpleBench/test3.s
+    xfail: uses the MMIO region as RAM
+  - source: SW/Programs/SimpleBench/test7.s
+    xfail: uses the MMIO region as RAM
+
+  # Unsupported instructions must stop the core. The frozen snapshots have known bugs here.
+  - {name: illegal_ebreak,   expect: illegal, xfail: {v1.1: illegal instructions are skipped in v1.1}, asm: "li x1, 5\n ebreak\n li x3, 7\n"}
+  - {name: illegal_zero,     expect: illegal, xfail: {v1.1: illegal instructions are skipped in v1.1}, asm: "li x1, 5\n .word 0\n li x3, 7\n"}
+  - {name: illegal_mul,      expect: illegal, xfail: {v1.1: illegal instructions are skipped in v1.1}, asm: "li x1, 5\n .word 0x02208133\n li x3, 7\n"}
+  - {name: illegal_mulh,     expect: illegal, xfail: {v1.0: funct field not checked by the decoder, v1.1: funct field not checked by the decoder}, asm: "li x1, 5\n .word 0x02209133\n li x3, 7\n"}
+  - {name: illegal_div,      expect: illegal, xfail: {v1.0: funct field not checked by the decoder, v1.1: funct field not checked by the decoder}, asm: "li x1, 5\n .word 0x0220c133\n li x3, 7\n"}
+  - {name: illegal_slli,     expect: illegal, xfail: {v1.0: funct field not checked by the decoder, v1.1: funct field not checked by the decoder}, asm: "li x1, 5\n .word 0x02109113\n li x3, 7\n"}
+  - {name: illegal_jalr,     expect: illegal, xfail: {v1.0: funct field not checked by the decoder, v1.1: funct field not checked by the decoder}, asm: "li x1, 16\n .word 0x00009167\n li x3, 7\n"}
+  # ... but not when they are on the wrong path of a taken branch
+  - name: illegal_wrong_path
+    asm: |
+      j   1f
+      ebreak
+      1:  li x3, 7
+      2:  j 2b

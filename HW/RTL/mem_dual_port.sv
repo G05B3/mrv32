@@ -100,7 +100,13 @@ module dual_port_byte_mem #(
 
     // Preload
     initial begin
-        for (int k = 0; k < MEM_BYTES; k++) mem[k] = 8'h00;
+        // Unrolled by 16: this loop dominates simulation start-up time
+        for (int k = 0; k < MEM_BYTES; k += 16) begin
+            mem[k+0] = 8'h00; mem[k+1] = 8'h00; mem[k+2] = 8'h00; mem[k+3] = 8'h00;
+            mem[k+4] = 8'h00; mem[k+5] = 8'h00; mem[k+6] = 8'h00; mem[k+7] = 8'h00;
+            mem[k+8] = 8'h00; mem[k+9] = 8'h00; mem[k+10] = 8'h00; mem[k+11] = 8'h00;
+            mem[k+12] = 8'h00; mem[k+13] = 8'h00; mem[k+14] = 8'h00; mem[k+15] = 8'h00;
+        end
     end
 
 endmodule

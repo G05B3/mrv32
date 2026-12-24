@@ -1,0 +1,5 @@
+description: Random RV32I programs with frequent dependencies and branches
+defaults:
+  expect: loop
+tests:
+  - random: {seeds: [1, 40], length: 300}

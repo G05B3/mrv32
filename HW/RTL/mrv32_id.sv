@@ -98,7 +98,13 @@ module mrv32_decode(
             imm_sel = IMM_I;
             case (funct3)
             3'b000: aluop = ALU_ADD; // ADDI
-            3'b001: aluop = ALU_SLL; // SLLI
+            3'b001: begin
+                aluop = ALU_SLL; // SLLI
+                if (funct7 != 7'b0000000) begin // Unsupported Instruction
+                    reg_wen = 1'b0;
+                    unsupported_instr = 1'b1;
+                end
+            end
             3'b010: aluop = ALU_SLT; // SLTI
             3'b011: aluop = ALU_SLTU; // SLTIU
             3'b100: aluop = ALU_XOR; // XORI
@@ -151,6 +157,11 @@ module mrv32_decode(
                 unsupported_instr = 1'b1;
             end
             endcase
+            // Only SUB and SRA use a non-zero funct7 (e.g. M-extension encodings are unsupported)
+            if (funct7 != 7'b0000000 && !(funct7 == 7'b0100000 && (funct3 == 3'b000 || funct3 == 3'b101))) begin
+                reg_wen = 1'b0;
+                unsupported_instr = 1'b1;
+            end
         end
 
         OPCODE_LOAD: begin /// I-TYPE (LOAD)
@@ -215,6 +226,11 @@ module mrv32_decode(
             reg_wen = (rd_addr != 5'd0);
             alusrc = 1'b1; // op with IMM
             aluop = ALU_ADD; // target addr = rs1 + imm
+            if (funct3 != 3'b000) begin // Unsupported Instruction
+                br_sel = BR_NONE;
+                reg_wen = 1'b0;
+                unsupported_instr = 1'b1;
+            end
         end
 
         default: begin
