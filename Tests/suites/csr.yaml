@@ -1,7 +1,7 @@
 description: CSR instructions, counters and traps (core v1.2 and later, needs `make spike`)
 defaults:
   reference: spike
-  skip: [v1.0, v1.1]
+  skip: [v1.0, v1.1, v1.31b, workb]
   expect: loop
 tests:
   - random: {seeds: [1, 60], length: 300, csr: true}

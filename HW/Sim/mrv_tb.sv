@@ -14,6 +14,7 @@
 //
 // Works with every core version that keeps the internal signal names used in
 // the "Core probes" section.
+// CORE_PARAMS (macro) sets core parameters, e.g. -DCORE_PARAMS=.ZICSR(0)
 //==============================================================================
 module mrv_tb #(
   parameter integer RD_LATENCY = 2   // memory read latency in cycles, at least 1
@@ -59,7 +60,10 @@ module mrv_tb #(
   logic                  illegal_instr, periph_valid, tohost_fired;
   logic [31:0]           periph_addr, periph_wdata;
 
-  mrv32_core core (
+`ifndef CORE_PARAMS
+  `define CORE_PARAMS
+`endif
+  mrv32_core #(`CORE_PARAMS) core (
     .clk(clk), .rst_n(rst_n),
     .a_valid(a_valid), .a_addr(a_addr), .a_wdata(a_wdata), .a_wstrb(a_wstrb),
     .a_rdata(a_rdata), .a_rvalid(a_rvalid),

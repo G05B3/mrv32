@@ -23,7 +23,9 @@
 // Date  : 01/03/2026
 //==============================================================================
 
-module mrv32_decode(
+module mrv32_decode #(
+    parameter bit ZICSR = 1'b1   // 0: SYSTEM instructions are unsupported
+) (
     input  logic [31:0] instr,
     output logic [4:0]  rs1_addr,
     output logic [4:0]  rs2_addr,
@@ -247,7 +249,9 @@ module mrv32_decode(
 
         OPCODE_SYSTEM: begin
             alusrc = 1'b1; // rs2 is never used
-            if (funct3 == 3'b000) begin
+            if (!ZICSR) begin
+                unsupported_instr = 1'b1;
+            end else if (funct3 == 3'b000) begin
                 case (instr)
                 32'h00000073: sys_op = SYS_ECALL;
                 32'h00100073: sys_op = SYS_EBREAK;

@@ -9,6 +9,7 @@ export SYNTH_HDL_FRONTEND = slang
 # The RTL declares some signals after their first use, and mrv32_lsu.sv relies on the
 # package import of another file. Icarus accepts both; slang needs these options.
 export SYNTH_SLANG_ARGS   = --single-unit --allow-use-before-declare
+export VERILOG_TOP_PARAMS = $(CORE_PARAMS)
 export SDC_FILE           = /mrv32/HW/Synth/constraints.sdc
 
 export CORE_UTILIZATION       = 45

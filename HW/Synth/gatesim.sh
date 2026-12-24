@@ -13,7 +13,8 @@ core=$1 period=$2; shift 2
 image=${ORFS_IMAGE:-docker.io/openroad/orfs:26Q4-848-g6db6cc307}
 root=$(cd "$(dirname "$0")/../.." && pwd)
 out=$root/build/gatesim; mkdir -p "$out"
-dir=$root/HW/RTL; [ "$core" = work ] || dir=$dir/core_$core
+case $core in *b) base=${core%b} params="-DCORE_PARAMS=.ZICSR(0)" ;; *) base=$core params= ;; esac
+dir=$root/HW/RTL; [ "$base" = work ] || dir=$dir/core_$base
 
 results=$root/build/flow/$core-${period}ns/results/sky130hd/mrv32_$core/base
 netlist=$results/6_final.v
@@ -35,7 +36,7 @@ python3 "$root/HW/Synth/add_probes.py" "$netlist" "$work/probed.v" "$work/probes
 sed -E 's/^(  )reg (.*);$/\1reg \2= $random(seed);/; s/^  input clk;/  integer seed = `SEED;\n  input clk;/' \
     "$work/gates.v" > "$work/init.v"
 sim=$work/seed${SEED:-1}.vvp
-iverilog -g2012 -I"$work" -s gate_tb -o "$sim" "$dir/mrv32_pkg.sv" \
+iverilog -g2012 $params -I"$work" -s gate_tb -o "$sim" "$dir/mrv32_pkg.sv" \
     -DSEED="${SEED:-1}" $(ls "$dir"/mrv32_*.sv | grep -v mrv32_pkg) "$root/HW/RTL/mem_dual_port.sv" \
     "$root/HW/Synth/gate_tb.sv" "$work/init.v" 2>&1 | grep -v "sorry: constant selects" || true
 status=0

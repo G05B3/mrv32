@@ -196,8 +196,13 @@ def find_spike():
     return {"path": Path(path), "hash": key, "dtb": dtb}
 
 
+# Configurations of a core that have a name of their own: folder and core parameters
+VARIANTS = {"v1.31b": ("v1.31", ".ZICSR(0)"), "workb": ("work", ".ZICSR(0)")}
+
+
 def build_core(core, latency):
-    d = RTL if core == "work" else RTL / f"core_{core}"
+    source_name, params = VARIANTS.get(core, (core, ""))
+    d = RTL if source_name == "work" else RTL / f"core_{source_name}"
     if not d.is_dir():
         d = Path(core).resolve()
     if not (d / "mrv32_core.sv").is_file():
@@ -212,6 +217,8 @@ def build_core(core, latency):
     if "load_stall" in source:
         flush = "redirect" if "redirect" in source else "take_branch"
         defines = ["-DHAS_LOAD_STALL", f"-DFLUSH_SIGNAL=core.{flush}"]
+    if params:
+        defines.append(f"-DCORE_PARAMS={params}")
     key = digest(*srcs, version, latency, *defines)
     out = BUILD / "rtl" / key[:12] / "sim.vvp"
     if not out.exists():

@@ -14,6 +14,12 @@
 //     the value read, MEM or WB. Load-use and CSR-use stall in ID
 //   - CSRs are read and written in MEM (see mrv32_csr)
 //
+// Configuration:
+//   - ZICSR = 1: CSRs, counters, and exceptions that jump to a handler
+//   - ZICSR = 0: plain RV32I without the CSR unit. There is nowhere to jump to, so on any
+//     exception (including every SYSTEM instruction) the core raises illegal_instr and stays
+//     on that instruction. Nothing after it takes effect.
+//
 // Author: Martim Bento
 // Date  : 24/12/2026
 //==============================================================================
@@ -21,6 +27,7 @@
 import mrv32_pkg::*;
 
 module mrv32_core #(
+    parameter bit ZICSR = 1'b1,
     parameter logic [31:0] PERIPH_BASE = 32'h10000000,
     parameter logic [31:0] PERIPH_END = 32'h10001000
 ) (
@@ -113,7 +120,7 @@ logic pred_ex, pred_mem;
 logic [31:0] imm;
 
 /** Decode **/
-mrv32_decode decode(.instr(instr), .rs1_addr(rs1_addr), .rs2_addr(rs2_addr), .rd_addr(rd_addr), .load_unsigned(load_unsigned),
+mrv32_decode #(.ZICSR(ZICSR)) decode(.instr(instr), .rs1_addr(rs1_addr), .rs2_addr(rs2_addr), .rd_addr(rd_addr), .load_unsigned(load_unsigned),
                     .aluop(aluop), .alusrc(alusrc), .mem_ren(mem_ren), .mem_wen(mem_wen), .mem_wstrb(mem_wstrb), .br_sel(br_sel),
                     .reg_wen(reg_wen), .is_lui(is_lui), .is_auipc(is_auipc), .is_jalr(is_jalr), .imm(imm), .unsupported_instr(unsupported),
                     .sys_op(sys_op), .csr_imm(csr_imm), .csr_wen(csr_wen));
@@ -334,10 +341,19 @@ assign redirect_target = trap        ? trap_vector :
 logic [2:0] csr_sys_op;
 assign csr_sys_op = instr_valid_mem ? sys_op_mem : SYS_NONE;
 
-mrv32_csr csr(.clk(clk), .rst_n(rst_n), .sys_op(csr_sys_op), .csr_wen(csr_wen_mem),
-              .csr_addr(instr_mem[31:20]), .csr_operand(alu_result_mem), .csr_rdata(csr_rdata), .csr_illegal(csr_illegal),
-              .trap(trap), .trap_cause(trap_cause), .trap_val(trap_val), .trap_pc(pc_mem), .mret(mret_mem),
-              .trap_vector(trap_vector), .mepc(mepc), .retire(true_instr_valid));
+generate
+if (ZICSR) begin : gen_csr
+    mrv32_csr csr(.clk(clk), .rst_n(rst_n), .sys_op(csr_sys_op), .csr_wen(csr_wen_mem),
+                  .csr_addr(instr_mem[31:20]), .csr_operand(alu_result_mem), .csr_rdata(csr_rdata), .csr_illegal(csr_illegal),
+                  .trap(trap), .trap_cause(trap_cause), .trap_val(trap_val), .trap_pc(pc_mem), .mret(mret_mem),
+                  .trap_vector(trap_vector), .mepc(mepc), .retire(true_instr_valid));
+end else begin : gen_no_csr
+    assign csr_rdata   = 32'd0;
+    assign csr_illegal = 1'b0;
+    assign mepc        = 32'd0;
+    assign trap_vector = pc_mem; // fetch the faulting instruction again: it traps forever
+end
+endgenerate
 
 // What a non-load instruction writes to rd: ALU result or old CSR value
 logic [31:0] result_mem;
@@ -381,7 +397,7 @@ always_ff @(posedge clk) begin
     if (!rst_n)
         reg_mem_wb <= 0;
     else if (!stall)
-        reg_mem_wb <= {trap & (trap_cause == CAUSE_ILLEGAL_INSTR), take_branch, pc_mem, mem_ren_mem, true_instr_valid, rd_addr_mem, reg_wen_mem & !trap, result_mem, load_data};
+        reg_mem_wb <= {trap & (!ZICSR | (trap_cause == CAUSE_ILLEGAL_INSTR)), take_branch, pc_mem, mem_ren_mem, true_instr_valid, rd_addr_mem, reg_wen_mem & !trap, result_mem, load_data};
     else
         reg_mem_wb <= 0;
 end
@@ -403,7 +419,7 @@ mrv32_wb wb(.wb_valid(instr_valid_wb), .reg_wen_in(reg_wen_wb), .mem_ren_in(mem_
             .rd_addr_in(rd_addr_wb), .alu_result_in(alu_result_wb), .load_data_in(load_data_wb),
             .pc_in(pc_wb), .instr_accept(instr_accept), .rf_wen(rf_wen), .rf_waddr(rf_waddr), .rf_wdata(rf_wdata));
 
-// Debug output: pulses when an illegal instruction has trapped
+// Pulses when an illegal instruction has trapped; without Zicsr, on every exception
 assign illegal_instr = illegal_wb;
 
 /** Forwarding Connections (EX) **/

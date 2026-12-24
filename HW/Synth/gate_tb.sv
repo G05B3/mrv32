@@ -34,7 +34,10 @@ module gate_tb;
   logic [31:0]           periph_addr, periph_wdata;
 
   // The RTL drives the memory; the netlist only listens
-  mrv32_core rtl (
+`ifndef CORE_PARAMS
+  `define CORE_PARAMS
+`endif
+  mrv32_core #(`CORE_PARAMS) rtl (
     .clk(clk), .rst_n(rst_n),
     .a_valid(a_valid), .a_addr(a_addr), .a_wdata(a_wdata), .a_wstrb(a_wstrb),
     .a_rdata(a_rdata), .a_rvalid(a_rvalid),

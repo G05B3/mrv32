@@ -1,7 +1,7 @@
 description: Official riscv-tests for machine mode (core v1.2 and later, needs `make spike`)
 defaults:
   reference: spike
-  skip: [v1.0, v1.1]
+  skip: [v1.0, v1.1, v1.31b, workb]
   expect: tohost 0
 tests:
   - source: third_party/riscv-tests/isa/rv32mi/*.S
