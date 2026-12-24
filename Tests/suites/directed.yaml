@@ -12,6 +12,48 @@ tests:
   - source: SW/Programs/SimpleBench/test7.s
     xfail: uses the MMIO region as RAM
 
+  # An instruction waits in EX for a load ahead of it, while its operands leave WB
+  - name: stalled_operands
+    asm: |
+      li   x10, 0x18000
+      li   x11, 1111
+      li   x12, 2222
+      sw   x11, 0(x10)
+      sw   x12, 4(x10)
+      addi x1, x11, 1       # rs1 from an ALU result
+      lw   x5, 0(x10)
+      add  x20, x1, x11
+      addi x2, x12, 2       # rs2
+      lw   x5, 4(x10)
+      sub  x21, x11, x2
+      addi x3, x11, 3       # both
+      lw   x5, 0(x10)
+      add  x22, x3, x3
+      lw   x4, 4(x10)       # from a load
+      lw   x5, 0(x10)
+      add  x23, x4, x5
+      addi x6, x11, 6       # store data and store address
+      lw   x5, 0(x10)
+      sw   x6, 8(x10)
+      addi x7, x10, 12
+      lw   x5, 0(x10)
+      sw   x12, 0(x7)
+      addi x8, x11, 0       # branch
+      lw   x5, 0(x10)
+      beq  x8, x11, 1f
+      li   x24, 1
+      1: addi x9, x0, 1     # an older value of the same register is still in the file
+      addi x9, x0, 2
+      lw   x5, 0(x10)
+      add  x25, x9, x0
+      addi x9, x0, 3        # value in WB while the consumer is in ID
+      nop
+      nop
+      add  x26, x9, x9
+      lw   x27, 8(x10)
+      lw   x28, 12(x10)
+      2: j 2b
+
   # Unsupported instructions must stop the core. The frozen snapshots have known bugs here.
   # ebreak is a real instruction from v1.2 on (tested in the csr suite)
   - {name: illegal_ebreak,   expect: illegal, reference: none, only: [v1.0, v1.1], xfail: {v1.1: illegal instructions are skipped in v1.1}, asm: "li x1, 5\n ebreak\n li x3, 7\n"}

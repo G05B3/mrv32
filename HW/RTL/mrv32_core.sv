@@ -1,5 +1,5 @@
 //==============================================================================
-// Module: mrv32_core v1.3
+// Module: mrv32_core v1.31
 //------------------------------------------------------------------------------
 // Description:
 //   5-stage in-order pipelined RV32I core with Zicsr and machine-mode traps.
@@ -10,7 +10,8 @@
 //     and restart fetch right away
 //   - Mispredicted branches, JALR, traps and mret restart fetch from MEM:
 //     `redirect` flushes the younger instructions
-//   - Forwarding from MEM and WB to EX, load-use stall in ID
+//   - Registers are read in ID, which also picks where EX takes each operand from:
+//     the value read, MEM or WB. Load-use stall in ID
 //   - CSRs are read and written in MEM (see mrv32_csr)
 //
 // Author: Martim Bento
@@ -129,7 +130,8 @@ assign predict_taken  = instr_valid_decode & !predict_target[1] &
 assign predict        = predict_taken & !stall & !load_stall; // once, as it moves to EX
 
 logic load_unsigned_ex, is_jalr_ex;
-logic [4:0] rs1_addr_ex, rs2_addr_ex, rd_addr_ex;
+logic [4:0] rs1_addr_ex, rs2_addr_ex, rd_addr_ex, rd_addr_mem;
+logic reg_wen_mem;
 logic [3:0] aluop_ex;
 logic [3:0] mem_wstrb_ex;
 logic alusrc_ex, mem_ren_ex, mem_wen_ex, reg_wen_ex, is_lui_ex, is_auipc_ex, mem_valid_ex, instr_valid_ex;
@@ -176,18 +178,65 @@ assign imm_ex       = reg_id_ex[32:1];
 assign mem_valid_ex = reg_id_ex[0];
 
 
-logic [31:0] rs1_data, rs2_data, op2, op1, alu_result;
+/** Register read and hazard detection (ID) **/
+// Where the newest value of each operand is. A producer that is in EX or MEM now will be
+// in MEM or WB when this instruction is in EX, so the choice is made here and only used there.
+logic [31:0] rs1_data, rs2_data;
+logic fwd_rs1_ex, fwd_rs2_ex, fwd_rs1_mem, fwd_rs2_mem;
 
-mrv32_regfile mrv_rf(.clk(clk), .rst_n(rst_n), .rs1_addr(rs1_addr_ex), .rs2_addr(rs2_addr_ex), .rd_addr(rf_waddr),
+mrv32_regfile mrv_rf(.clk(clk), .rst_n(rst_n), .rs1_addr(rs1_addr), .rs2_addr(rs2_addr), .rd_addr(rf_waddr),
                     .rd_data(rf_wdata), .reg_wen(rf_wen), .rs1_data(rs1_data), .rs2_data(rs2_data));
 
-// RS1 may be forwarded from EX or MEM
+mrv32_hzdu hzdu (
+    .reg_wen_ex  (reg_wen_ex),
+    .rd_ex       (rd_addr_ex),
+    .reg_wen_mem (reg_wen_mem),
+    .rd_mem      (rd_addr_mem),
+    .rs1_id      (rs1_addr),
+    .rs2_id      (rs2_addr),
+    .rs2_id_used (!alusrc | mem_wen),
+    .mem_ren_ex  (mem_ren_ex),
+    .fwd_rs1_ex  (fwd_rs1_ex),
+    .fwd_rs2_ex  (fwd_rs2_ex),
+    .fwd_rs1_mem (fwd_rs1_mem),
+    .fwd_rs2_mem (fwd_rs2_mem),
+    .load_stall  (load_stall)
+);
+
+// Operands of the instruction in EX
+logic [31:0] rs1_val_ex, rs2_val_ex;
+logic rs1_in_mem_ex, rs2_in_mem_ex, rs1_in_wb_ex, rs2_in_wb_ex;
+always_ff @(posedge clk) begin
+    if (!rst_n) begin
+        {rs1_in_mem_ex, rs2_in_mem_ex, rs1_in_wb_ex, rs2_in_wb_ex} <= 4'b0000;
+        rs1_val_ex <= 32'd0;
+        rs2_val_ex <= 32'd0;
+    end else if (stall) begin
+        // The producer in WB leaves after this cycle: keep its value. The one in MEM stays.
+        if (rs1_in_wb_ex) rs1_val_ex <= rf_wdata;
+        if (rs2_in_wb_ex) rs2_val_ex <= rf_wdata;
+        rs1_in_wb_ex <= 1'b0;
+        rs2_in_wb_ex <= 1'b0;
+    end else begin
+        rs1_in_mem_ex <= fwd_rs1_ex;
+        rs2_in_mem_ex <= fwd_rs2_ex;
+        rs1_in_wb_ex  <= fwd_rs1_mem;
+        rs2_in_wb_ex  <= fwd_rs2_mem;
+        // The register file is written at the end of the cycle: take the value in WB directly (never x0)
+        rs1_val_ex <= (rf_wen & (rf_waddr == rs1_addr)) ? rf_wdata : rs1_data;
+        rs2_val_ex <= (rf_wen & (rf_waddr == rs2_addr)) ? rf_wdata : rs2_data;
+    end
+end
+
+logic [31:0] op2, op1, alu_result, rs1_fwd, rs2_fwd;
+
+// RS1 may be forwarded from MEM or WB
 assign op1 = is_lui_ex  ? 32'd0   :
              is_auipc_ex ? pc_ex  :
              csr_imm_ex  ? {27'd0, rs1_addr_ex} :
                            rs1_fwd;
 
-// RS2 may be forwared from EX or MEM
+// RS2 may be forwarded from MEM or WB
 assign op2 = (is_lui_ex | is_auipc_ex) ? imm_ex :
              alusrc_ex                 ? imm_ex  :
                                          rs2_fwd;
@@ -196,8 +245,7 @@ assign op2 = (is_lui_ex | is_auipc_ex) ? imm_ex :
 mrv32_alu mrv_alu(.op1(op1), .op2(op2), .aluop(aluop_ex), .result(alu_result));
 
 
-logic [4:0] rd_addr_mem;
-logic mem_ren_mem, mem_wen_mem, mem_valid_mem, reg_wen_mem, instr_valid_mem;
+logic mem_ren_mem, mem_wen_mem, mem_valid_mem, instr_valid_mem;
 logic [3:0] mem_wstrb_mem;
 logic [31:0] alu_result_mem, imm_mem, rs2_mem;
 logic load_unsigned_mem, is_jalr_mem;
@@ -356,45 +404,17 @@ mrv32_wb wb(.wb_valid(instr_valid_wb), .reg_wen_in(reg_wen_wb), .mem_ren_in(mem_
 // Debug output: pulses when an illegal instruction has trapped
 assign illegal_instr = illegal_wb;
 
-logic fwd_rs1_ex, fwd_rs2_ex, fwd_rs1_mem, fwd_rs2_mem;
+/** Forwarding Connections (EX) **/
+// A producer in MEM is never a load: load_stall keeps its consumers out of EX until the load is in WB.
+logic [31:0] fwd_val_mem;
+assign fwd_val_mem = (br_sel_mem == BR_ALWAYS) ? pc_mem + 32'd4 : result_mem;
 
-/** Hazard Detection Unit **/
-mrv32_hzdu hzdu (
-    .reg_wen_ex  (reg_wen_mem),    // producer one stage ahead of EX = MEM
-    .rd_ex       (rd_addr_mem),
-    .reg_wen_mem (reg_wen_wb),     // producer two stages ahead = WB
-    .rd_mem      (rd_addr_wb),
-    .rs1_id      (rs1_addr_ex),    // consumer in EX
-    .rs2_id      (rs2_addr_ex),    // consumer in EX
-    .rs2_id_used (!alusrc_ex | mem_wen_ex),
-    .mem_ren_ex  (mem_ren_mem),
-    .fwd_rs1_ex  (fwd_rs1_ex),
-    .fwd_rs2_ex  (fwd_rs2_ex),
-    .fwd_rs1_mem (fwd_rs1_mem),
-    .fwd_rs2_mem (fwd_rs2_mem)
-    //.load_stall  (load_stall)
-);
-assign load_stall = mem_ren_ex & (rd_addr_ex != 5'd0) &
-                    ((rd_addr_ex == rs1_addr) | 
-                     ((rd_addr_ex == rs2_addr) & (!alusrc | mem_wen)));
+assign rs1_fwd = rs1_in_mem_ex ? fwd_val_mem :
+                 rs1_in_wb_ex  ? rf_wdata    :
+                                 rs1_val_ex;
 
-/** Forwarding Connections **/
-logic [31:0] rs1_fwd, rs2_fwd, fwd_val_ex, fwd_val_mem;
-
-// fwd_rs1_ex => producer is in MEM => use br_sel_mem
-// Never a load: load_stall keeps its consumers out of EX until the load is in WB.
-// Forwarding load_data here would only add a long, unused path from memory to the ALU.
-assign fwd_val_ex  = (br_sel_mem == BR_ALWAYS) ? pc_mem + 32'd4 : result_mem;
-
-// fwd_rs1_mem => producer is in WB => rf_wdata already correct
-assign fwd_val_mem = rf_wdata;
-
-assign rs1_fwd = fwd_rs1_ex  ? fwd_val_ex  :
-                 fwd_rs1_mem ? fwd_val_mem  :
-                               rs1_data;
-
-assign rs2_fwd = fwd_rs2_ex  ? fwd_val_ex  :
-                 fwd_rs2_mem ? fwd_val_mem  :
-                               rs2_data;
+assign rs2_fwd = rs2_in_mem_ex ? fwd_val_mem :
+                 rs2_in_wb_ex  ? rf_wdata    :
+                                 rs2_val_ex;
 
 endmodule;
