@@ -1,0 +1,8 @@
+description: MRVBench, large sizes, for performance measurements (slow; not part of `all`)
+defaults:
+  expect: tohost 0
+  max_instrs: 5000000
+  suffix: _large
+tests:
+  - source: SW/Programs/MRVBench/*.c
+    cflags: -O2 -fno-tree-loop-distribute-patterns -DBENCH_LARGE

@@ -15,7 +15,7 @@ The Roadmap and Long-Term Goals in `README.md` are loose ideas, not decisions. D
 - `HW/RTL/instant_mem.sv`: zero-latency alternative that defines the same module name; never compile both. Does not work with v1.3.
 - `Tests/`: test runner (`mrvtest.py`), YAML suites, random program generator. Format described in `Tests/README.md`.
 - `HW/Sim/mrv_tb.sv`: the testbench the runner uses. The rest of `HW/Sim/` is older testbenches and prebuilt hex programs.
-- `SW/Programs/MRVBench/`: C benchmarks (`vadd`, `memcpy`, `dotprod`). `SW/Programs/SimpleBench/`: small assembly/C tests.
+- `SW/Programs/MRVBench/`: the main performance suite: self-checking C kernels, rules in its README. `SW/Programs/SimpleBench/`: small assembly/C tests.
 - `SW/Lib/`: header-only bare-metal I/O (`mrv_printf`, `mrv_exit`). `SW/Link/`: `crt0.s`, linker script, memory map.
 - `HW/Synth`, `HW/Phys`: README placeholders only.
 
@@ -46,6 +46,7 @@ make run PROG=dotprod                        # one program, by name or path
 make run PROG=x.s REF=spike                  # ... compared with Spike instead of the ISS (needed for CSRs/traps)
 make wave PROG=hazard1                       # ... and open GTKWave
 make test SUITE=benchmarks ARGS=--profile    # where the cycles go
+make test SUITE=benchmarks_large             # larger inputs, several minutes, not part of `all`
 ```
 
 Run `make test` after any RTL or ISS change. It compares ISS and RTL at every retired instruction and exits non-zero on failure. On first use, suites download the pinned riscv-tests and build Spike (several minutes).

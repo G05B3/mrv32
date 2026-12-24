@@ -8,6 +8,7 @@ module sim_peripherals (
 
   localparam logic [31:0] UART_ADDR   = 32'h10000000;
   localparam logic [31:0] TOHOST_ADDR = 32'h10000010;
+  localparam logic [31:0] BENCH_ADDR  = 32'h10000030; // timing markers, read by mrv_tb
 
   initial tohost_fired = 1'b0;
 
@@ -24,6 +25,8 @@ module sim_peripherals (
             $display("\n[TOHOST] exit code: %0d", periph_wdata);
             tohost_fired <= 1'b1;
         end
+
+        BENCH_ADDR: ;
 
         default: begin
           $display("[PERIPH] unhandled write: addr=0x%08x data=0x%08x",

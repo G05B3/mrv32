@@ -107,6 +107,26 @@ module mrv_tb #(
   end
 `endif
 
+  // ---------------- Timed regions ----------------
+  // Programs mark the part worth measuring by writing to BENCH_ADDR (SW/Lib/mrv32_bench.h).
+  // Both ends are taken when the marker store retires.
+  localparam logic [31:0] BENCH_ADDR = 32'h10000030;
+  integer region = 0;
+  integer r_cycles, r_retired, r_load, r_store, r_use;
+
+  task mark_region(input integer id);
+    if (region != 0)
+      $display("\nMRV_REGION id=%0d cycles=%0d instret=%0d load=%0d store=%0d load_use=%0d", region,
+               cycles - r_cycles, retired - r_retired, load_stalls - r_load, store_stalls - r_store,
+               use_stalls - r_use);
+    region    = id;
+    r_cycles  = cycles;
+    r_retired = retired;
+    r_load    = load_stalls;
+    r_store   = store_stalls;
+    r_use     = use_stalls;
+  endtask
+
   // ---------------- Commit log ----------------
   logic        st_pending = 0;
   logic [31:0] st_addr, st_data, last_pc;
@@ -136,6 +156,7 @@ module mrv_tb #(
       if (st_pending) $fwrite(log_fd, " mem%0d[%08x]=%08x", st_size, st_addr, st_data);
       $fwrite(log_fd, "\n");
 
+      if (st_pending && st_addr == BENCH_ADDR && st_size == 4) mark_region(st_data);
       if (st_pending && st_addr == TOHOST_ADDR && st_size == 4)
         finish_run($sformatf("tohost %0d", st_data));
       else if (retired > 1 && retire_pc == last_pc) finish_run("loop");

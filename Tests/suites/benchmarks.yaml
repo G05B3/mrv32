@@ -1,6 +1,9 @@
-description: MRVBench and print programs, for correctness and CPI
+description: MRVBench, small sizes (checks results and measures the timed regions)
 defaults:
   expect: tohost 0
+  max_instrs: 200000
 tests:
   - source: SW/Programs/MRVBench/*.c
+    # The last flag stops GCC from replacing the loops with calls to memcpy/memset
+    cflags: -O2 -fno-tree-loop-distribute-patterns
   - source: SW/Programs/SimpleBench/*.c

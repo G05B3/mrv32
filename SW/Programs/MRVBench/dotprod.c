@@ -1,18 +1,26 @@
-#include "mrv32_printf.h"
+/* Dot product: loads plus multiply-accumulate. */
+#include "mrv32_bench.h"
 
-#define N 16
+#define N BENCH_SIZE(64, 2048)
 
-int main() {
-    int a[N], b[N];
+static int a[N], b[N];
+
+BENCH_KERNEL int dotprod(const int* x, const int* y, int n) {
+    int acc = 0;
+    for (int i = 0; i < n; i++) acc += x[i] * y[i];
+    return acc;
+}
+
+int main(void) {
     for (int i = 0; i < N; i++) {
         a[i] = i;
         b[i] = N - i;
     }
 
-    int acc = 0;
-    for (int i = 0; i < N; i++)
-        acc += a[i] * b[i]; // later MUL, now emulate via loop if needed
+    bench_start(1);
+    int dot = dotprod(a, b, N);
+    bench_stop();
 
-    mrv_printf("dot = %d\n", acc);
-    return 0;
+    /* sum of i*(N-i) = (N-1)*N*(N+1)/6 */
+    return bench_check("dotprod", dot, (uint32_t)((uint64_t)(N - 1) * N * (N + 1) / 6));
 }

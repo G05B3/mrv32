@@ -54,6 +54,10 @@ MRV_MMIO_BASE   := 0x10000000
 MRV_UART_TX     := 0x10000000
 MRV_UART_STATUS := 0x10000004
 
+### Benchmark timing marker
+
+MRV_BENCH_MARK  := 0x10000030 (a non-zero write starts a timed region, 0 stops it; only the testbench reacts)
+
 ### Program end call
 
 MRV_TOHOST      := 0x10000010

@@ -1,15 +1,25 @@
-#define N 10
+/* Element-wise vector addition: two loads, one store. */
+#include "mrv32_bench.h"
 
-int main()
-{
-	int a[N] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10}, b[N] = {1, 3, 5, 7, 9, 11, 13, 15, 17, 19}, c[N];
-	int i;
+#define N BENCH_SIZE(256, 8192)
 
-	for (i = 0; i < N; i++)
-	{
-		c[i] = a[i] + b[i];
-	}
+static uint32_t a[N], b[N], c[N];
 
-	return 0;
+BENCH_KERNEL void vadd(uint32_t* z, const uint32_t* x, const uint32_t* y, int n) {
+    for (int i = 0; i < n; i++) z[i] = x[i] + y[i];
+}
 
+int main(void) {
+    for (int i = 0; i < N; i++) {
+        a[i] = bench_rand();
+        b[i] = i - a[i]; /* so that a + b = i */
+    }
+
+    bench_start(1);
+    vadd(c, a, b, N);
+    bench_stop();
+
+    int wrong = 0;
+    for (int i = 0; i < N; i++) wrong += c[i] != (uint32_t)i;
+    return bench_check("vadd: wrong elements", wrong, 0);
 }

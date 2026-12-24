@@ -28,6 +28,7 @@ $(MEMMAP_LDH): ../Link/memmap.mk
 	  echo "MRV_TOHOST      = $(MRV_TOHOST);"; \
 	  echo "MRV_GPIO_OUT    = $(MRV_GPIO_OUT);"; \
 	  echo "MRV_GPIO_IN     = $(MRV_GPIO_IN);"; \
+	  echo "MRV_BENCH_MARK  = $(MRV_BENCH_MARK);"; \
 	} > $@
 
 # Generate C header
@@ -47,6 +48,7 @@ $(MEMMAP_H): ../Link/memmap.mk
 	  echo "#define MRV_TOHOST       ($(MRV_TOHOST)u)"; \
 	  echo "#define MRV_GPIO_OUT     ($(MRV_GPIO_OUT)u)"; \
 	  echo "#define MRV_GPIO_IN      ($(MRV_GPIO_IN)u)"; \
+	  echo "#define MRV_BENCH_MARK   ($(MRV_BENCH_MARK)u)"; \
 	} > $@
 
 clean:

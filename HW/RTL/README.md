@@ -210,7 +210,7 @@ See `Tests/README.md`.
 
 ## v1.3 — Faster Fetch and Memory Access
 
-v1.3 has the same instructions, CSRs and traps as v1.2. It only changes how many cycles things take, and needs 29–43% fewer cycles than v1.2 on the benchmark suite.
+v1.3 has the same instructions, CSRs and traps as v1.2. It only changes how many cycles things take, and needs 29–43% fewer cycles than v1.2 on the original benchmarks.
 
 ### Fetch
 
@@ -247,7 +247,7 @@ The v1.2 range depends on how full its fetch queue is; the benchmarks average 10
 
 ### Results
 
-CPI on the `benchmarks` suite (compiled without optimization):
+CPI measured with the first version of MRVBench (three programs, whole-program CPI, compiled without optimization). `SW/Programs/MRVBench/README.md` has results for the current suite.
 
 | Program | v1.0 | v1.2 | v1.3 |
 |---|---|---|---|

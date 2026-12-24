@@ -30,7 +30,7 @@ SUITES, BUILD = ROOT / "Tests/suites", ROOT / "build"
 PREFIX = os.environ.get("RISCV_PREFIX", "riscv64-unknown-elf-")
 TIMEOUT = 300  # seconds of wall time per tool invocation
 SPIKE_TIMEOUT = 60
-DEFAULTS = {"max_instrs": 20000, "cflags": [], "xfail": None, "expect": None, "reference": "iss", "skip": [], "only": []}
+DEFAULTS = {"max_instrs": 20000, "cflags": [], "xfail": None, "expect": None, "reference": "iss", "skip": [], "only": [], "suffix": ""}
 REFERENCES = ("iss", "spike", "none")
 # Spike has its own devices in the first pages, so its programs are linked here and the
 # RTL gets a jump from the reset address.
@@ -94,7 +94,7 @@ def expand(entry, defaults, origin):
             raise TestError(f"{origin}: nothing matches {entry['source']}{hint}")
         if "name" in entry and len(paths) > 1:
             raise TestError(f"{origin}: 'name' needs a source that matches one file")
-        return [{**base, "name": entry.get("name", p.stem), "path": p} for p in paths]
+        return [{**base, "name": entry.get("name", p.stem) + base["suffix"], "path": p} for p in paths]
 
     gen = BUILD / "gen"
     gen.mkdir(parents=True, exist_ok=True)
@@ -368,6 +368,15 @@ def run_reference(kind, ref, d, max_instrs):
                         "  rerun it with Spike: --ref spike (make: REF=spike)")
 
 
+def make_stats(values, profile):
+    cycles, instret, load, store, use = map(int, values)
+    stats = {"cycles": cycles, "instret": instret, "cpi": round(cycles / max(instret, 1), 3)}
+    if profile:
+        stats["lost"] = {"load": load, "store": store, "load_use": use,
+                         "refetch": cycles - instret - load - store - use}
+    return stats
+
+
 def run_one(test, core, refs, args, git):
     kind = test["reference"]
     ref = refs[kind]
@@ -397,11 +406,14 @@ def run_one(test, core, refs, args, git):
         r = sh(["vvp", "-n", core["path"], *plus], cwd=d)
         (d / "rtl.out").write_text(r.stdout + r.stderr)
         if m := re.search(r"MRV_STATS cycles=(\d+) instret=(\d+) load=(\d+) store=(\d+) load_use=(\d+)", r.stdout):
-            cycles, instret, load, store, use = map(int, m.groups())
-            stats = {"cycles": cycles, "instret": instret, "cpi": round(cycles / max(instret, 1), 3)}
-            if core["profile"]:
-                stats["lost"] = {"load": load, "store": store, "load_use": use,
-                                 "refetch": cycles - instret - load - store - use}
+            stats = make_stats(m.groups(), core["profile"])
+            regions = re.findall(r"MRV_REGION id=(\d+) cycles=(\d+) instret=(\d+) load=(\d+) store=(\d+) "
+                                 r"load_use=(\d+)", r.stdout)
+            if regions:  # report the timed part only; keep the whole program as "total"
+                total = stats
+                stats = make_stats([sum(int(g[i]) for g in regions) for i in range(1, 6)], core["profile"])
+                stats["total"] = total
+                stats["regions"] = [{"id": int(g[0]), **make_stats(g[1:], core["profile"])} for g in regions]
         detail = compare(None if kind == "none" else d / "ref.log", d / "rtl.log", test["expect"], kind == "spike")
         status = "FAIL" if detail else "PASS"
         if xfail:
@@ -450,6 +462,22 @@ def report(results, cores, label, verbose, profile):
                 continue
             cells.append(f"{r['status']:<5} " + (f"CPI {r['cpi']:>5.2f}" if "cpi" in r else ""))
         print(f"{t:{width}}" + "".join(f"  {x:>18}" for x in cells))
+
+    timed = {t: row for t, row in by_test.items() if any("regions" in r for r in row.values())}
+    if timed:
+        print("\nTimed regions, in cycles" + (f" (speed-up over {cores[0]})" if len(cores) > 1 else ""))
+        for t, row in timed.items():
+            base, cells = row.get(cores[0], {}).get("cycles"), []
+            for c in cores:
+                n = row.get(c, {}).get("cycles")
+                gain = f" ({base / n:.2f}x)" if n and base and c != cores[0] else ""
+                cells.append(f"{n}{gain}" if n else "-")
+            print(f"{t:{width}}" + "".join(f"  {x:>18}" for x in cells))
+        for t, row in timed.items():
+            for c, r in row.items():
+                if len(r.get("regions", [])) > 1:
+                    print(f"  {t} on {c}, cycles per region: " +
+                          ", ".join(f"{g['id']}: {g['cycles']}" for g in r["regions"]))
 
     if profile:
         print("\nWhere the cycles go (% of all cycles; refetch = after branches, jumps and traps)")

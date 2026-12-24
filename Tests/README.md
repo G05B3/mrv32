@@ -51,6 +51,7 @@ tests:
   - source: SW/Programs/MRVBench/vadd.c
     name: vadd_O2            # needed when one program appears twice
     cflags: -O2
+    suffix: _x               # added to every name, when a glob is used twice
   - name: small_test         # inline assembly
     asm: |
       li x1, 5
@@ -64,6 +65,21 @@ tests:
 `limit` (reached `max_instrs`). Without it, any ending except `limit` is accepted, as long as both
 sides agree. `illegal` only applies to `iss` tests: with the other references the core takes its trap.
 A test marked `xfail` that starts passing is reported as `XPASS` and counts as a failure.
+
+## Benchmarks
+
+MRVBench (`SW/Programs/MRVBench/`) is the main performance suite. See its README for the programs and
+the rules for adding one.
+
+```bash
+make test SUITE=benchmarks CORES="v1.2 v1.3"            # small sizes, also part of `all`
+make test SUITE=benchmarks_large ARGS="-c work --profile"   # large sizes, several minutes
+make run PROG=quicksort                                 # one benchmark
+```
+
+Programs mark their kernel with `bench_start(id)` and `bench_stop()`. For those programs, CPI, cycles
+and `--profile` cover only the marked regions; `result.json` also has the whole program (`total`) and
+each region. With several cores, the report adds the speed-up over the first one.
 
 ## Results
 
