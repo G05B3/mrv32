@@ -50,7 +50,15 @@ package mrv32_pkg;
       ALU_SRA  = 4'd7,
       ALU_SLT  = 4'd8,
       ALU_SLTU = 4'd9,
-      ALU_OP1  = 4'd10; // pass op1 through (CSR operand)
+      ALU_OP1  = 4'd10; // pass op1 through (CSR operand, dividend)
+
+  // ----------------------------
+  // Multiply/divide unit (funct3 selects the exact operation)
+  // ----------------------------
+  localparam logic [1:0]
+      MD_NONE = 2'd0,
+      MD_MUL  = 2'd1,
+      MD_DIV  = 2'd2;
 
   // ----------------------------
   // Immediate selector

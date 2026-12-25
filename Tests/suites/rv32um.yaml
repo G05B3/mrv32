@@ -1,0 +1,70 @@
+description: Multiplication and division (core v1.5 and later, needs `make spike`)
+defaults:
+  reference: spike
+  only: [v1.5, v1.5b, work, workb]
+  expect: loop
+tests:
+  # Official riscv-tests
+  - source: third_party/riscv-tests/isa/rv32um/*.S
+    expect: tohost 0
+  - random: {seeds: [1, 40], length: 300, m: true}
+  # With CSRs and traps too. Reads minstret, which must count a stalled division once
+  - random: {seeds: [1, 20], length: 300, m: true, csr: true}
+    only: [v1.5, work]
+
+  # Results straight into dependent instructions, and around loads, stores and branches
+  - name: muldiv_hazards
+    asm: |
+      li    x10, 0x18000
+      li    x1, 1234567
+      li    x2, -89
+      mul   x3, x1, x2
+      add   x4, x3, x3          # product, one instruction later
+      mul   x5, x4, x1
+      nop
+      add   x6, x5, x5          # two instructions later
+      mul   x7, x1, x1          # back to back, each using the one before
+      mul   x7, x7, x2
+      mulhu x7, x7, x1
+      div   x8, x7, x2
+      rem   x9, x8, x2          # quotient as dividend
+      div   x11, x1, x9         # remainder as divisor
+      sw    x11, 0(x10)
+      lw    x12, 0(x10)
+      mul   x13, x12, x12       # loaded value
+      lw    x12, 0(x10)
+      div   x14, x1, x12
+      mul   x15, x1, x2         # product as store data and address
+      sw    x15, 4(x10)
+      li    x16, 4
+      mul   x16, x16, x16
+      add   x16, x16, x10
+      sw    x1, 0(x16)
+      addi  x17, x1, 5          # operands leave the pipeline while a division stalls
+      div   x18, x1, x2
+      mul   x19, x17, x18
+      div   x18, x1, x2
+      div   x20, x17, x2
+      mul   x21, x1, x0
+      beq   x21, x0, 1f         # product in a branch
+      li    x22, 1
+      1: div x23, x1, x0
+      bltz  x23, 2f
+      li    x24, 1
+      2: j 2b
+  # A division on the wrong path of a branch, and one right before a taken branch
+  - name: muldiv_wrong_path
+    asm: |
+      li    x1, 1000
+      li    x2, 7
+      li    x5, 4
+      1: beqz x5, 2f
+      div   x3, x1, x2
+      addi  x5, x5, -1
+      j     1b
+      2: j  3f
+      div   x3, x2, x1
+      mul   x4, x1, x1
+      3: rem x6, x1, x2
+      mul   x7, x6, x1
+      4: j 4b

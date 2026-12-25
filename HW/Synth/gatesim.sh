@@ -13,7 +13,7 @@ core=$1 period=$2; shift 2
 image=${ORFS_IMAGE:-docker.io/openroad/orfs:26Q4-848-g6db6cc307}
 root=$(cd "$(dirname "$0")/../.." && pwd)
 out=$root/build/gatesim; mkdir -p "$out"
-case $core in *b) base=${core%b} params="-DCORE_PARAMS=.ZICSR(0)" ;; *) base=$core params= ;; esac
+case $core in *b) base=${core%b} params="-DCORE_PARAMS=.ZICSR(0)" ;; *i) base=${core%i} params="-DCORE_PARAMS=.RV32M(0)" ;; *) base=$core params= ;; esac
 dir=$root/HW/RTL; [ "$base" = work ] || dir=$dir/core_$base
 
 results=$root/build/flow/$core-${period}ns/results/sky130hd/mrv32_$core/base

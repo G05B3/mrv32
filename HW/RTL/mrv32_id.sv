@@ -24,7 +24,8 @@
 //==============================================================================
 
 module mrv32_decode #(
-    parameter bit ZICSR = 1'b1   // 0: SYSTEM instructions are unsupported
+    parameter bit ZICSR = 1'b1,  // 0: SYSTEM instructions are unsupported
+    parameter bit RV32M = 1'b1   // 0: multiplications and divisions are unsupported
 ) (
     input  logic [31:0] instr,
     output logic [4:0]  rs1_addr,
@@ -47,6 +48,8 @@ module mrv32_decode #(
     output logic [2:0]  sys_op,
     output logic        csr_imm,     // 1 => CSR operand is the 5-bit immediate in rs1
     output logic        csr_wen,
+
+    output logic [1:0]  md_op,       // multiply/divide
 
     output logic [31:0] imm,
     output logic        unsupported_instr
@@ -86,6 +89,7 @@ module mrv32_decode #(
     sys_op           = SYS_NONE;
     csr_imm          = 1'b0;
     csr_wen          = 1'b0;
+    md_op            = MD_NONE;
     unsupported_instr = 1'b0;
 
     case (opcode)
@@ -166,8 +170,14 @@ module mrv32_decode #(
                 unsupported_instr = 1'b1;
             end
             endcase
-            // Only SUB and SRA use a non-zero funct7 (e.g. M-extension encodings are unsupported)
-            if (funct7 != 7'b0000000 && !(funct7 == 7'b0100000 && (funct3 == 3'b000 || funct3 == 3'b101))) begin
+            if (RV32M && funct7 == 7'b0000001) begin // M extension
+                reg_wen = (rd_addr != 5'd0);
+                unsupported_instr = 1'b0;
+                aluop = ALU_OP1; // the dividend travels in alu_result
+                md_op = funct3[2] ? MD_DIV : MD_MUL;
+            end
+            // Apart from those, only SUB and SRA use a non-zero funct7
+            else if (funct7 != 7'b0000000 && !(funct7 == 7'b0100000 && (funct3 == 3'b000 || funct3 == 3'b101))) begin
                 reg_wen = 1'b0;
                 unsupported_instr = 1'b1;
             end

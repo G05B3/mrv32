@@ -25,7 +25,7 @@ module mrv32_hzdu (
     input logic [4:0] rs1_id,
     input logic [4:0] rs2_id,
     input logic rs2_id_used,
-    input logic late_ex, // the instruction in EX has its result only in WB (load, CSR)
+    input logic late_ex, // the instruction in EX has its result only in WB (load, CSR, multiply, divide)
     output logic fwd_rs1_ex,
     output logic fwd_rs2_ex,
     output logic fwd_rs1_mem,

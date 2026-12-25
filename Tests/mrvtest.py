@@ -38,7 +38,7 @@ REFERENCES = ("iss", "spike", "none")
 SPIKE_BASE, RAM_END = 0x10000, 0x100000
 RESET_STUB = "@00000000\n6F 00 01 00\n"  # j 0x10000
 TOHOST = 0x10000010
-SPIKE_ARGS = ["--isa=rv32i_zicsr_zicntr", "--priv=m",
+SPIKE_ARGS = ["--priv=m",
               f"-m{SPIKE_BASE:#x}:{RAM_END - SPIKE_BASE:#x},0x10000000:0x1000"]
 TEST_KEYS = {"name", "source", "asm", "random", "exclude"} | set(DEFAULTS)
 
@@ -104,10 +104,10 @@ def expand(entry, defaults, origin):
         first, last = r["seeds"]
         out = []
         for seed in range(first, last + 1):
-            kind = "random_csr" if r.get("csr") else "random"
+            kind = "random" + "_csr" * bool(r.get("csr")) + "_m" * bool(r.get("m"))
             name = f"{kind}_{seed}_{r.get('length', 300)}"
             path = gen / f"{name}.s"
-            path.write_text(gen_random.generate(seed, r.get("length", 300), r.get("csr", False)))
+            path.write_text(gen_random.generate(seed, r.get("length", 300), r.get("csr", False), r.get("m", False)))
             out.append({**base, "name": name, "path": path})
         return out
     if "asm" in entry and "name" in entry:
@@ -173,7 +173,7 @@ def build_iss():
     return {"path": out, "hash": key}
 
 
-def find_spike():
+def find_spike(has_m):
     path = os.environ.get("SPIKE") or ROOT / "third_party/spike/bin/spike"
     if not Path(path).is_file():
         path = shutil.which("spike")
@@ -181,25 +181,28 @@ def find_spike():
         raise TestError("Spike not found (run `make spike`, or set SPIKE=<path>)")
     if not shutil.which("dtc"):
         raise TestError("Spike needs dtc (sudo apt install device-tree-compiler)")
-    key = digest(Path(path), *SPIKE_ARGS)
+    spike_args = [f"--isa=rv32i{'m' if has_m else ''}_zicsr_zicntr", *SPIKE_ARGS]
+    key = digest(Path(path), *spike_args)
     dtb = BUILD / "spike" / key[:12] / "mrv32.dtb"
     if not dtb.exists():
         # Spike's own UART overlaps our MMIO page and rejects word writes (TOHOST).
         # Drop it from the device tree, so that the page behaves as plain memory.
         dtb.parent.mkdir(parents=True, exist_ok=True)
-        dts = sh([path, *(a.split(",")[0] for a in SPIKE_ARGS), "--dump-dts", "/dev/null"]).stdout
+        dts = sh([path, *(a.split(",")[0] for a in spike_args), "--dump-dts", "/dev/null"]).stdout
         dts, n = re.subn(r"\n[^\n]*ns16550@10000000 \{.*?\};", "", dts, flags=re.S)
         dts = re.sub(r"\n[^\n]*stdout-path[^\n]*", "", dts)
         if n != 1:
             raise TestError("cannot remove the UART from Spike's device tree")
         (dtb.parent / "mrv32.dts").write_text(dts)
         sh(["dtc", "-q", "-I", "dts", "-O", "dtb", "-o", dtb, dtb.parent / "mrv32.dts"])
-    return {"path": Path(path), "hash": key, "dtb": dtb}
+    return {"path": Path(path), "hash": key, "dtb": dtb, "args": spike_args}
 
 
-# Configurations of a core that have a name of their own: folder and core parameters
+# Configurations of a core that have a name of their own: folder and core parameters.
+# A final b means without Zicsr, a final i without the M extension.
 VARIANTS = {"v1.31b": ("v1.31", ".ZICSR(0)"), "v1.4b": ("v1.4", ".ZICSR(0)"),
-            "workb": ("work", ".ZICSR(0)")}
+            "workb": ("work", ".ZICSR(0)"),
+            "v1.5b": ("v1.5", ".ZICSR(0)"), "v1.5i": ("v1.5", ".RV32M(0)"), "worki": ("work", ".RV32M(0)")}
 
 
 def build_core(core, latency):
@@ -229,14 +232,16 @@ def build_core(core, latency):
         sh(["iverilog", "-g2012", "-s", "mrv_tb", f"-Pmrv_tb.RD_LATENCY={latency}", *defines, "-o", tmp, *srcs])
         tmp.rename(out)
     label = core if d.is_relative_to(RTL) else d.name
-    return {"path": out, "hash": key, "name": label, "iverilog": version, "profile": bool(defines)}
+    return {"path": out, "hash": key, "name": label, "iverilog": version, "profile": bool(defines),
+            "has_m": "parameter bit RV32M" in source and ".RV32M(0)" not in params}
 
 
-def compile_program(test):
-    """Compile to an ELF and a hex image. Returns the test with 'elf', 'hex' and 'image'."""
+def compile_program(test, has_m=False):
+    """Compile to an ELF and a hex image. Returns the test with 'elf', 'hex' and 'image'.
+    has_m lets the compiler use the M extension; assembly may always contain it."""
     src = test["path"]
     spike = test["reference"] == "spike"
-    out = BUILD / "elf" / f"{test['name']}-{digest(src, src, spike, *test['cflags'])[:12]}"
+    out = BUILD / "elf" / f"{test['name']}-{digest(src, src, spike, has_m, *test['cflags'])[:12]}"
     out.mkdir(parents=True, exist_ok=True)
     script = (SW / "Link/link.ld").read_text()
     if spike:
@@ -247,7 +252,8 @@ def compile_program(test):
     ld = out / "link.ld"
     ld.write_text(script)
     elf, hexf = out / "prog.elf", out / "prog.hex"
-    cmd = [f"{PREFIX}gcc", "-march=rv32i_zicsr", "-mabi=ilp32", "-ffreestanding", "-nostdlib",
+    march = "rv32im_zicsr" if has_m or src.suffix != ".c" else "rv32i_zicsr"
+    cmd = [f"{PREFIX}gcc", f"-march={march}", "-mabi=ilp32", "-ffreestanding", "-nostdlib",
            "-nostartfiles", f"-I{SW}/ISS/Include", f"-I{SW}/Lib"]
     if src.suffix == ".c":
         cmd += [f"-T{ld}", f"-Wl,-L{SW}/Link", *test["cflags"], SW / "Link/crt0.s", src, "-lgcc"]
@@ -266,6 +272,11 @@ def compile_program(test):
     if spike:
         hexf.write_text(RESET_STUB + hexf.read_text())
     return {**test, "elf": elf, "hex": hexf, "image": digest(hexf)}
+
+
+def uses_m(test, core, args):
+    """C programs use the M extension on the cores that have it."""
+    return core["has_m"] and test["path"].suffix == ".c" and not args.no_m and args.ref != "iss"
 
 
 # ------------------------------------------------------------------ run + compare
@@ -333,7 +344,7 @@ def compare(ref_log, rtl_log, expect, spike):
 def run_spike(ref, d, max_instrs):
     # Spike does not know when a program is over, so read its log live and stop it then.
     # (--instructions is no use here: every trap costs a whole batch of 5000.)
-    p = subprocess.Popen([ref["path"], *SPIKE_ARGS, f"--dtb={ref['dtb']}", f"--pc={SPIKE_BASE:#x}",
+    p = subprocess.Popen([ref["path"], *ref["args"], f"--dtb={ref['dtb']}", f"--pc={SPIKE_BASE:#x}",
                           "--log-commits", "prog.elf"], cwd=d, text=True, errors="replace",
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
     timer = threading.Timer(SPIKE_TIMEOUT, p.kill)
@@ -362,7 +373,7 @@ def run_spike(ref, d, max_instrs):
                         f"{SPIKE_BASE:#x}-{RAM_END:#x} or the MMIO page)\n  {''.join(messages)[-300:].strip()}")
 
 
-def run_reference(kind, ref, d, max_instrs):
+def run_reference(kind, ref, d, max_instrs, has_m, expect):
     """Run the reference simulator in folder d and leave its commit log in ref.log."""
     if kind == "spike":
         return run_spike(ref, d, max_instrs)
@@ -372,17 +383,20 @@ def run_reference(kind, ref, d, max_instrs):
     (d / "ref.out").write_text(r.stdout + r.stderr)
     if r.returncode:
         raise TestError(f"ISS failed: {r.stderr.strip()[-300:]}")
+    if has_m and expect != "illegal" and (d / "ref.log").read_text().endswith("END illegal\n"):
+        raise TestError("the ISS stopped at an illegal instruction. If it is a multiplication or division:\n"
+                        "  the ISS only models RV32I, so rerun with Spike: --ref spike (make: REF=spike)")
     if (d / "ref.log").read_text().endswith("END unsupported\n"):
         raise TestError("this program uses CSR or trap instructions, which the ISS does not model;\n"
                         "  rerun it with Spike: --ref spike (make: REF=spike)")
 
 
 def make_stats(values, profile):
-    cycles, instret, load, store, use = map(int, values)
+    cycles, instret, load, store, use, div = map(int, values)
     stats = {"cycles": cycles, "instret": instret, "cpi": round(cycles / max(instret, 1), 3)}
     if profile:
-        stats["lost"] = {"load": load, "store": store, "load_use": use,
-                         "refetch": cycles - instret - load - store - use}
+        stats["lost"] = {"load": load, "store": store, "load_use": use, "divide": div,
+                         "refetch": cycles - instret - load - store - use - div}
     return stats
 
 
@@ -399,7 +413,7 @@ def instruction_mix(log, hexfile, timed):
         else:
             memory[addr] = int(word, 16)
             addr += 1
-    mix = dict.fromkeys(("loads", "stores", "branches", "jumps", "other", "taken"), 0)
+    mix = dict.fromkeys(("loads", "stores", "branches", "jumps", "muldiv", "other", "taken"), 0)
     active, previous, kind = not timed, None, None
     with open(log) as f:
         for line in f:
@@ -408,7 +422,8 @@ def instruction_mix(log, hexfile, timed):
             pc = int(line[:8], 16)
             if previous is not None and kind == "branches" and pc != previous + 4:
                 mix["taken"] += 1
-            kind = OPCODES.get(memory.get(pc, 0) & 0x7F, "other")
+            opcode, funct7 = memory.get(pc, 0) & 0x7F, memory.get(pc + 3, 0) >> 1
+            kind = "muldiv" if opcode == 0x33 and funct7 == 1 else OPCODES.get(opcode, "other")
             previous = pc if active else None
             if active:
                 mix[kind] += 1
@@ -419,7 +434,7 @@ def instruction_mix(log, hexfile, timed):
 
 def run_one(test, core, refs, args, git):
     kind = test["reference"]
-    ref = refs[kind]
+    ref = refs[kind, core["has_m"]]
     settings = {"max_instrs": args.max_instrs or test["max_instrs"], "reference": kind,
                 "mem_latency": args.mem_latency}
     max_cycles = settings["max_instrs"] * (60 + 10 * args.mem_latency) + 1000
@@ -438,20 +453,20 @@ def run_one(test, core, refs, args, git):
     stats, detail, status = {}, None, None
     try:
         if kind != "none":
-            run_reference(kind, ref, d, settings["max_instrs"])
+            run_reference(kind, ref, d, settings["max_instrs"], core["has_m"], test["expect"])
         plus = ["+PROG=prog.hex", "+LOG=rtl.log", f"+MAX_INSTRS={settings['max_instrs']}", f"+MAX_CYCLES={max_cycles}",
                 f"+STOP_ON_ILLEGAL={int(kind == 'iss' or test['expect'] == 'illegal')}"]
         if args.vcd:
             plus.append("+VCD=wave.vcd")
         r = sh(["vvp", "-n", core["path"], *plus], cwd=d)
         (d / "rtl.out").write_text(r.stdout + r.stderr)
-        if m := re.search(r"MRV_STATS cycles=(\d+) instret=(\d+) load=(\d+) store=(\d+) load_use=(\d+)", r.stdout):
+        if m := re.search(r"MRV_STATS cycles=(\d+) instret=(\d+) load=(\d+) store=(\d+) load_use=(\d+) div=(\d+)", r.stdout):
             stats = make_stats(m.groups(), core["profile"])
             regions = re.findall(r"MRV_REGION id=(\d+) cycles=(\d+) instret=(\d+) load=(\d+) store=(\d+) "
-                                 r"load_use=(\d+)", r.stdout)
+                                 r"load_use=(\d+) div=(\d+)", r.stdout)
             if regions:  # report the timed part only; keep the whole program as "total"
                 total = stats
-                stats = make_stats([sum(int(g[i]) for g in regions) for i in range(1, 6)], core["profile"])
+                stats = make_stats([sum(int(g[i]) for g in regions) for i in range(1, 7)], core["profile"])
                 stats["total"] = total
                 stats["regions"] = [{"id": int(g[0]), **make_stats(g[1:], core["profile"])} for g in regions]
             stats["mix"] = instruction_mix(d / "rtl.log", d / "prog.hex", bool(regions))
@@ -597,14 +612,17 @@ def metric_tables(by_test, cores, profile):
     shown = by_test if profile else timed
     rows = []
     for t, row in shown.items():
-        r = next((r for r in row.values() if "mix" in r), None)
-        if r:
-            m = r["mix"]
-            rows.append([t, f"{r['instret']:,}", *[percent(m[k], r["instret"]) for k in
-                         ("loads", "stores", "branches", "jumps", "other")], percent(m["taken"], m["branches"])])
+        seen = set()  # cores with and without M run different code; show each version once
+        for c in cores:
+            r = row.get(c, {})
+            if "mix" in r and r["inputs"]["program"] not in seen:
+                seen.add(r["inputs"]["program"])
+                m = r["mix"]
+                rows.append([t, c, f"{r['instret']:,}", *[percent(m[k], r["instret"]) for k in
+                             ("loads", "stores", "branches", "jumps", "muldiv", "other")], percent(m["taken"], m["branches"])])
     if rows:
         table("Instruction mix (% of instructions; last column: % of branches that are taken)",
-              ["", "instrs", "loads", "stores", "branches", "jumps", "other", "taken"], rows)
+              ["", "core", "instrs", "loads", "stores", "branches", "jumps", "mul/div", "other", "taken"], rows)
 
     rows = []
     for t, row in shown.items():
@@ -613,16 +631,18 @@ def metric_tables(by_test, cores, profile):
             if "lost" in r and "mix" in r:
                 lost, m = r["lost"], r["mix"]
                 rows.append([t, c, f"{r['cycles']:,}", *[percent(n, r["cycles"]) for n in
-                             (r["instret"], lost["load"], lost["store"], lost["load_use"], lost["refetch"])],
+                             (r["instret"], lost["load"], lost["store"], lost["load_use"], lost["divide"], lost["refetch"])],
                              ratio(lost["load"], m["loads"]), ratio(lost["refetch"], m["taken"] + m["jumps"])])
     if rows:
         table("Where the cycles go (% of cycles), and average cycles lost per load and per taken branch or jump\n"
-              "(refetch = fetching again after branches, jumps and traps, including mispredictions)",
-              ["", "core", "cycles", "working", "load", "store", "load-use", "refetch", "per load", "per jump"], rows)
+              "(late use = waiting for the result of a load, CSR read, multiplication or division;\n"
+              " refetch = fetching again after branches, jumps and traps, including mispredictions)",
+              ["", "core", "cycles", "working", "load", "store", "late use", "divide", "refetch", "per load", "per jump"], rows)
 
 
 def write_csv(path, results):
-    lost, mix = ("load", "store", "load_use", "refetch"), ("loads", "stores", "branches", "taken", "jumps", "other")
+    lost, mix = ("load", "store", "load_use", "divide", "refetch"), \
+        ("loads", "stores", "branches", "taken", "jumps", "muldiv", "other")
     with open(path, "w", newline="") as f:
         w = csv.writer(f)
         w.writerow(["test", "core", "status", "region", "instret", "cycles", "cpi",
@@ -674,6 +694,8 @@ def main():
                          "tests that must end in 'illegal' keep their own")
     ap.add_argument("--sim", action="store_true", help="only run one program on the RTL and show what it prints: "
                     "no reference, no comparison, no instruction limit (unless -n)")
+    ap.add_argument("--no-m", action="store_true", help="compile C programs without the M extension on every core "
+                    "(implied by --ref iss)")
     ap.add_argument("-k", "--filter", help="only run tests whose name contains this text")
     ap.add_argument("-n", "--max-instrs", type=int, help="override the instruction limit")
     ap.add_argument("-j", "--jobs", type=int, default=max(1, (os.cpu_count() or 2) - 1))
@@ -716,8 +738,8 @@ def main():
         if len(tests) != 1:
             raise TestError("--sim needs exactly one program")
         built = [build_core(c, args.mem_latency) for c in cores]
-        test = compile_program({**tests[0], "reference": "none"})
-        status = max([simulate(test, c, args) for c in built])
+        test = {**tests[0], "reference": "none"}
+        status = max([simulate(compile_program(test, uses_m(test, c, args)), c, args) for c in built])
         wave = BUILD / "sim" / f"{test['name']}-{built[0]['name']}" / "wave.vcd"
         if args.vcd:
             print(f"waveform: {rel(wave)}")
@@ -731,15 +753,25 @@ def main():
                  for t in tests]
 
     git, built = provenance(), [build_core(c, args.mem_latency) for c in cores]
-    makers = {"iss": build_iss, "spike": find_spike, "none": lambda: {"hash": ""}}
-    refs = {k: makers[k]() for k in {t["reference"] for t in tests}}
     names = [c["name"] for c in built]
     if len(set(names)) != len(names):
         raise TestError("two of the selected cores have the same name")
     with cf.ThreadPoolExecutor(max(1, args.jobs)) as pool:
-        tests = list(pool.map(compile_program, tests))
-        results = list(pool.map(lambda tc: run_one(tc[0], tc[1], refs, args, git),
-                                [(t, c) for t in tests for c in built if c["name"] not in t["skip"] and (not t["only"] or c["name"] in t["only"])]))
+        runs = []  # (test, core, compiled with M)
+        for t in tests:
+            for c in built:
+                if c["name"] not in t["skip"] and (not t["only"] or c["name"] in t["only"]):
+                    m = uses_m(t, c, args)
+                    # The ISS only models RV32I
+                    runs.append(({**t, "reference": "spike"} if m and t["reference"] == "iss" else t, c, m))
+        makers = {"iss": lambda m: build_iss(), "spike": find_spike, "none": lambda m: {"hash": ""}}
+        refs = {k: makers[k[0]](k[1]) for k in {(t["reference"], c["has_m"]) for t, c, _ in runs}}
+        jobs = {}
+        for t, _, m in runs:
+            jobs.setdefault((t["name"], t["reference"], m), (t, m))
+        programs = dict(zip(jobs, pool.map(lambda j: compile_program(*j), jobs.values())))
+        results = list(pool.map(lambda r: run_one(programs[r[0]["name"], r[0]["reference"], r[2]], r[1], refs, args, git),
+                                runs))
     if not results:
         raise TestError("every selected test is skipped on this core")
     if len(tests) == 1 and (out := ROOT / results[0]["dir"] / "rtl.out").is_file():

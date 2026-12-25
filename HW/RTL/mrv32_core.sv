@@ -1,18 +1,21 @@
 //==============================================================================
-// Module: mrv32_core v1.4
+// Module: mrv32_core v1.5
 //------------------------------------------------------------------------------
 // Description:
-//   5-stage in-order pipelined RV32I core with Zicsr and machine-mode traps.
+//   5-stage in-order pipelined RV32IM core with Zicsr and machine-mode traps.
 //
 // Architecture:
-//   - RV32I + Zicsr, machine mode only, no interrupts
+//   - RV32I + M + Zicsr, machine mode only, no interrupts
 //   - Fetch predicts branches and jumps it has seen before with a BTB (see mrv32_btb)
 //   - Optional static prediction in ID for those without an entry: JAL and backward
 //     branches are predicted taken and restart fetch right away
 //   - Mispredictions, traps and mret restart fetch from MEM: `redirect` flushes the
 //     younger instructions
 //   - Registers are read in ID, which also picks where EX takes each operand from:
-//     the value read, MEM or WB. Load-use and CSR-use stall in ID
+//     the value read, MEM or WB. Load, CSR, multiply and divide results are only
+//     available in WB: an instruction that uses one right away waits a cycle in ID
+//   - Multiplications take EX and MEM and do not stall (see mrv32_mul). Divisions stall
+//     in MEM, one bit per cycle (see mrv32_div)
 //   - CSRs are read and written in MEM (see mrv32_csr)
 //
 // Configuration:
@@ -20,6 +23,7 @@
 //   - ZICSR = 0: plain RV32I without the CSR unit. There is nowhere to jump to, so on any
 //     exception (including every SYSTEM instruction) the core raises illegal_instr and stays
 //     on that instruction. Nothing after it takes effect.
+//   - RV32M = 0 leaves out the M extension: multiplications and divisions are unsupported
 //   - BTB_ENTRIES: size of the BTB, a power of two, or 0 for none
 //   - STATIC_PREDICT = 1 adds the static prediction in ID
 //   - FETCH_DEPTH: instructions the fetch unit can buffer, a power of two. 4 is enough for
@@ -33,6 +37,7 @@ import mrv32_pkg::*;
 
 module mrv32_core #(
     parameter bit ZICSR = 1'b1,
+    parameter bit RV32M = 1'b1,
     parameter integer BTB_ENTRIES = 16,
     parameter bit STATIC_PREDICT = 1'b0,
     parameter integer FETCH_DEPTH = 4,
@@ -135,15 +140,16 @@ logic [1:0] br_sel, br_sel_ex, br_sel_mem;
 logic [2:0] sys_op, sys_op_ex, sys_op_mem;
 logic csr_imm, csr_imm_ex;
 logic csr_wen, csr_wen_ex, csr_wen_mem;
+logic [1:0] md_op, md_op_ex, md_op_mem; // multiply/divide
 logic [31:0] instr_ex, instr_mem;
 
 logic [31:0] imm;
 
 /** Decode **/
-mrv32_decode #(.ZICSR(ZICSR)) decode(.instr(instr), .rs1_addr(rs1_addr), .rs2_addr(rs2_addr), .rd_addr(rd_addr), .load_unsigned(load_unsigned),
+mrv32_decode #(.ZICSR(ZICSR), .RV32M(RV32M)) decode(.instr(instr), .rs1_addr(rs1_addr), .rs2_addr(rs2_addr), .rd_addr(rd_addr), .load_unsigned(load_unsigned),
                     .aluop(aluop), .alusrc(alusrc), .mem_ren(mem_ren), .mem_wen(mem_wen), .mem_wstrb(mem_wstrb), .br_sel(br_sel),
                     .reg_wen(reg_wen), .is_lui(is_lui), .is_auipc(is_auipc), .is_jalr(is_jalr), .imm(imm), .unsupported_instr(unsupported),
-                    .sys_op(sys_op), .csr_imm(csr_imm), .csr_wen(csr_wen));
+                    .sys_op(sys_op), .csr_imm(csr_imm), .csr_wen(csr_wen), .md_op(md_op));
 
 assign instr_valid_decode = iv_if_id & ~unsupported;
 assign mem_valid = mem_ren | mem_wen; // if either load or store then it's a mem op
@@ -194,6 +200,13 @@ always_ff @(posedge clk) begin
         pred_ex <= load_stall ? '0 : pred_id_next;
 end
 
+always_ff @(posedge clk) begin
+    if (!rst_n || redirect)
+        md_op_ex <= MD_NONE;
+    else if (!stall)
+        md_op_ex <= load_stall ? MD_NONE : md_op;
+end
+
 assign instr_ex = reg_id_ex[136:105];
 assign sys_op_ex = reg_id_ex[104:102];
 assign csr_imm_ex = reg_id_ex[101];
@@ -225,7 +238,7 @@ assign mem_valid_ex = reg_id_ex[0];
 logic [31:0] rs1_data, rs2_data;
 logic fwd_rs1_ex, fwd_rs2_ex, fwd_rs1_mem, fwd_rs2_mem;
 logic late_ex; // result only available in WB
-assign late_ex = mem_ren_ex | (sys_op_ex != SYS_NONE);
+assign late_ex = mem_ren_ex | (sys_op_ex != SYS_NONE) | (md_op_ex != MD_NONE);
 
 mrv32_regfile mrv_rf(.clk(clk), .rst_n(rst_n), .rs1_addr(rs1_addr), .rs2_addr(rs2_addr), .rd_addr(rf_waddr),
                     .rd_data(rf_wdata), .reg_wen(rf_wen), .rs1_data(rs1_data), .rs2_data(rs2_data));
@@ -317,6 +330,13 @@ always_ff @(posedge clk) begin
         pred_mem <= pred_ex;
 end
 
+always_ff @(posedge clk) begin
+    if (!rst_n || redirect)
+        md_op_mem <= MD_NONE;
+    else if (!stall)
+        md_op_mem <= md_op_ex;
+end
+
 assign link_mem = reg_ex_mem[214:183];
 assign instr_mem = reg_ex_mem[182:151];
 assign sys_op_mem = reg_ex_mem[150:148];
@@ -396,7 +416,7 @@ assign csr_sys_op = instr_valid_mem ? sys_op_mem : SYS_NONE;
 
 generate
 if (ZICSR) begin : gen_csr
-    mrv32_csr csr(.clk(clk), .rst_n(rst_n), .sys_op(csr_sys_op), .csr_wen(csr_wen_mem),
+    mrv32_csr #(.RV32M(RV32M)) csr(.clk(clk), .rst_n(rst_n), .sys_op(csr_sys_op), .csr_wen(csr_wen_mem),
                   .csr_addr(instr_mem[31:20]), .csr_operand(alu_result_mem), .csr_rdata(csr_rdata), .csr_illegal(csr_illegal),
                   .trap(trap), .trap_cause(trap_cause), .trap_val(trap_val), .trap_pc(pc_mem), .mret(mret_mem),
                   .trap_vector(trap_vector), .mepc(mepc), .retire(true_instr_valid));
@@ -408,9 +428,30 @@ end else begin : gen_no_csr
 end
 endgenerate
 
-// What a non-load instruction writes to rd: return address, old CSR value or ALU result
+/** Multiplier (EX, MEM) and divider (MEM) **/
+logic [31:0] mul_result, div_result;
+logic div_request, div_done;
+assign div_request = instr_valid_mem & (md_op_mem == MD_DIV);
+
+generate
+if (RV32M) begin : gen_m
+    mrv32_mul mul(.clk(clk), .advance(!stall), .funct3(instr_ex[14:12]), .op1(rs1_fwd), .op2(rs2_fwd), .result(mul_result));
+    mrv32_div div(.clk(clk), .rst_n(rst_n), .request(div_request), .funct3(instr_mem[14:12]),
+                  .dividend(alu_result_mem), .divisor(rs2_mem), .done(div_done), .result(div_result));
+end else begin : gen_no_m
+    assign mul_result = 32'd0;
+    assign div_result = 32'd0;
+    assign div_done   = 1'b1;
+end
+endgenerate
+
+// What a non-load instruction writes to rd
 logic [31:0] result_mem;
-assign result_mem = (br_sel_mem == BR_ALWAYS) ? link_mem : (sys_op_mem != SYS_NONE) ? csr_rdata : alu_result_mem;
+assign result_mem = (br_sel_mem == BR_ALWAYS) ? link_mem   : // return address
+                    (sys_op_mem != SYS_NONE)  ? csr_rdata  : // old CSR value
+                    (md_op_mem == MD_MUL)     ? mul_result :
+                    (md_op_mem == MD_DIV)     ? div_result :
+                                                alu_result_mem;
 
 logic lsu_done;
 logic [31:0] load_data;
@@ -435,14 +476,14 @@ mrv32_periph_decoder #(
 );
 
 
-assign stall = mem_valid_mem & !mem_misaligned & !lsu_done;
+assign stall = (mem_valid_mem & !mem_misaligned & !lsu_done) | (div_request & !div_done);
 
 logic [4:0] rd_addr_wb;
 logic instr_valid_wb, reg_wen_wb, mem_ren_wb;
 logic [31:0] alu_result_wb, load_data_wb;
 logic illegal_wb;
 
-assign true_instr_valid = instr_valid_mem & !trap & (!mem_valid_mem | lsu_done);
+assign true_instr_valid = instr_valid_mem & !trap & (!mem_valid_mem | lsu_done) & (!div_request | div_done);
 
 logic [104:0] reg_mem_wb;
 // Stage Register between MEM and WB
@@ -475,8 +516,8 @@ mrv32_wb wb(.wb_valid(instr_valid_wb), .reg_wen_in(reg_wen_wb), .mem_ren_in(mem_
 assign illegal_instr = illegal_wb;
 
 /** Forwarding Connections (EX) **/
-// A producer in MEM is never a load or CSR instruction: load_stall keeps their consumers out of EX
-// until the result is in WB, because reading it and using the ALU in one cycle would be too slow.
+// A producer in MEM is never a load, CSR, multiply or divide instruction: load_stall keeps their consumers
+// out of EX until the result is in WB, because producing it and using the ALU in one cycle would be too slow.
 logic [31:0] fwd_val_mem;
 assign fwd_val_mem = (br_sel_mem == BR_ALWAYS) ? link_mem : alu_result_mem;
 

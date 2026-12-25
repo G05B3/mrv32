@@ -22,7 +22,9 @@
 // Date  : 24/12/2026
 //==============================================================================
 
-module mrv32_csr (
+module mrv32_csr #(
+    parameter bit RV32M = 1'b1         // shown in misa
+) (
     input  logic        clk,
     input  logic        rst_n,
 
@@ -65,7 +67,7 @@ module mrv32_csr (
     csr_rdata = 32'd0;
     case (csr_addr)
       CSR_MSTATUS:                csr_rdata = {19'd0, 2'b11, 3'd0, mpie, 3'd0, mie, 3'd0};
-      CSR_MISA:                   csr_rdata = 32'h40000100; // RV32I
+      CSR_MISA:                   csr_rdata = RV32M ? 32'h40001100 : 32'h40000100; // RV32IM, RV32I
       CSR_MTVEC:                  csr_rdata = mtvec;
       CSR_MSCRATCH:               csr_rdata = mscratch;
       CSR_MEPC:                   csr_rdata = mepc;

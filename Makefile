@@ -31,7 +31,7 @@ SPIKE_BIN  := third_party/spike/bin/spike
 SPIKE_JOBS ?= 3
 
 # What a suite needs before it can run
-NEEDS := $(if $(filter all rv32ui rv32mi,$(SUITE)),riscv-tests) $(if $(SPIKE),,$(if $(filter all csr rv32mi,$(SUITE))$(filter spike,$(REF)),spike))
+NEEDS := $(if $(filter all rv32ui rv32um rv32mi,$(SUITE)),riscv-tests) $(if $(SPIKE),,$(if $(filter iss,$(REF)),,spike))
 
 .PHONY: help test run sim wave suites riscv-tests spike synth pnr gatesim timing clean
 
@@ -41,7 +41,7 @@ help:
 test: $(NEEDS)
 	$(RUN) $(SUITE) $(CORE_FLAGS) $(ARGS)
 
-run: $(if $(SPIKE),,$(filter spike,$(REF)))
+run: $(if $(SPIKE),,$(if $(filter iss,$(REF)),,spike))
 	$(if $(PROG),,$(error usage: make run PROG=<name or path>))
 	$(RUN) $(PROG) $(CORE_FLAGS) $(ARGS)
 
@@ -49,7 +49,7 @@ sim:
 	$(if $(PROG),,$(error usage: make sim PROG=<name or path>))
 	@$(RUN) $(PROG) $(CORE_FLAGS) --sim $(ARGS)
 
-wave: $(if $(SPIKE),,$(filter spike,$(REF)))
+wave: $(if $(SPIKE),,$(if $(filter iss,$(REF)),,spike))
 	$(if $(PROG),,$(error usage: make wave PROG=<name or path>))
 	$(RUN) $(PROG) $(CORE_FLAGS) --wave $(ARGS)
 

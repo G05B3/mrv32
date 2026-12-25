@@ -1,2 +1,2 @@
 description: Everything
-include: [benchmarks, directed, random, rv32ui, csr, rv32mi]
+include: [benchmarks, directed, random, rv32ui, rv32um, csr, rv32mi]

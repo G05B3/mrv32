@@ -101,12 +101,13 @@ module mrv_tb #(
   // ---------------- Cycle breakdown ----------------
   // Every cycle either retires an instruction or is lost to one of these. What is left
   // over is lost to refetching after branches, jumps and traps (plus start-up).
-  integer load_stalls = 0, store_stalls = 0, use_stalls = 0;
+  integer load_stalls = 0, store_stalls = 0, use_stalls = 0, div_stalls = 0;
 `ifdef HAS_LOAD_STALL  // pipelined cores (v1.1 and later)
   always @(posedge clk) if (rst_n) begin
     if (core.stall) begin
-      if (core.mem_ren_mem) load_stalls  = load_stalls + 1;
-      else                  store_stalls = store_stalls + 1;
+      if (core.mem_ren_mem)      load_stalls  = load_stalls + 1;
+      else if (core.mem_wen_mem) store_stalls = store_stalls + 1;
+      else                       div_stalls   = div_stalls + 1;
     end else if (core.load_stall && !`FLUSH_SIGNAL) use_stalls = use_stalls + 1;
   end
 `endif
@@ -116,19 +117,20 @@ module mrv_tb #(
   // Both ends are taken when the marker store retires.
   localparam logic [31:0] BENCH_ADDR = 32'h10000030;
   integer region = 0;
-  integer r_cycles, r_retired, r_load, r_store, r_use;
+  integer r_cycles, r_retired, r_load, r_store, r_use, r_div;
 
   task mark_region(input integer id);
     if (region != 0)
-      $display("\nMRV_REGION id=%0d cycles=%0d instret=%0d load=%0d store=%0d load_use=%0d", region,
+      $display("\nMRV_REGION id=%0d cycles=%0d instret=%0d load=%0d store=%0d load_use=%0d div=%0d", region,
                cycles - r_cycles, retired - r_retired, load_stalls - r_load, store_stalls - r_store,
-               use_stalls - r_use);
+               use_stalls - r_use, div_stalls - r_div);
     region    = id;
     r_cycles  = cycles;
     r_retired = retired;
     r_load    = load_stalls;
     r_store   = store_stalls;
     r_use     = use_stalls;
+    r_div     = div_stalls;
   endtask
 
   // ---------------- Commit log ----------------
@@ -143,8 +145,8 @@ module mrv_tb #(
       done = 1;
       $fdisplay(log_fd, "END %s", reason);
       $fclose(log_fd);
-      $display("\nMRV_STATS cycles=%0d instret=%0d load=%0d store=%0d load_use=%0d end=%s", cycles, retired,
-               load_stalls, store_stalls, use_stalls, reason);
+      $display("\nMRV_STATS cycles=%0d instret=%0d load=%0d store=%0d load_use=%0d div=%0d end=%s", cycles, retired,
+               load_stalls, store_stalls, use_stalls, div_stalls, reason);
       $finish;
     end
   endtask

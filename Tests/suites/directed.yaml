@@ -135,21 +135,21 @@ tests:
 
   # Unsupported instructions must stop the core. The frozen snapshots have known bugs here.
   # ebreak is a real instruction from v1.2 on (tested in the csr suite)
-  - {name: illegal_ebreak,   expect: illegal, reference: none, only: [v1.0, v1.1, v1.31b, v1.4b, workb], xfail: {v1.1: illegal instructions are skipped in v1.1}, asm: "li x1, 5\n ebreak\n li x3, 7\n"}
+  - {name: illegal_ebreak,   expect: illegal, reference: none, only: [v1.0, v1.1, v1.31b, v1.4b, v1.5b, workb], xfail: {v1.1: illegal instructions are skipped in v1.1}, asm: "li x1, 5\n ebreak\n li x3, 7\n"}
   - {name: illegal_zero,     expect: illegal, xfail: {v1.1: illegal instructions are skipped in v1.1}, asm: "li x1, 5\n .word 0\n li x3, 7\n"}
-  - {name: illegal_mul,      expect: illegal, xfail: {v1.1: illegal instructions are skipped in v1.1}, asm: "li x1, 5\n .word 0x02208133\n li x3, 7\n"}
-  - {name: illegal_mulh,     expect: illegal, xfail: {v1.0: funct field not checked by the decoder, v1.1: funct field not checked by the decoder}, asm: "li x1, 5\n .word 0x02209133\n li x3, 7\n"}
-  - {name: illegal_div,      expect: illegal, xfail: {v1.0: funct field not checked by the decoder, v1.1: funct field not checked by the decoder}, asm: "li x1, 5\n .word 0x0220c133\n li x3, 7\n"}
+  - {name: illegal_mul,      expect: illegal, skip: [v1.5, v1.5b, work, workb], xfail: {v1.1: illegal instructions are skipped in v1.1}, asm: "li x1, 5\n .word 0x02208133\n li x3, 7\n"}
+  - {name: illegal_mulh,     expect: illegal, skip: [v1.5, v1.5b, work, workb], xfail: {v1.0: funct field not checked by the decoder, v1.1: funct field not checked by the decoder}, asm: "li x1, 5\n .word 0x02209133\n li x3, 7\n"}
+  - {name: illegal_div,      expect: illegal, skip: [v1.5, v1.5b, work, workb], xfail: {v1.0: funct field not checked by the decoder, v1.1: funct field not checked by the decoder}, asm: "li x1, 5\n .word 0x0220c133\n li x3, 7\n"}
   - {name: illegal_slli,     expect: illegal, xfail: {v1.0: funct field not checked by the decoder, v1.1: funct field not checked by the decoder}, asm: "li x1, 5\n .word 0x02109113\n li x3, 7\n"}
   - {name: illegal_jalr,     expect: illegal, xfail: {v1.0: funct field not checked by the decoder, v1.1: funct field not checked by the decoder}, asm: "li x1, 16\n .word 0x00009167\n li x3, 7\n"}
   - {name: illegal_fence_i,  expect: illegal, xfail: {v1.1: illegal instructions are skipped in v1.1}, asm: "li x1, 5\n .word 0x0000100f\n li x3, 7\n"}
   # Without Zicsr, all SYSTEM instructions and misaligned accesses stop the core as well
-  - {name: nocsr_csrr,       expect: illegal, reference: none, only: [v1.31b, v1.4b, workb], asm: "li x1, 5\n csrr x2, mcycle\n li x3, 7\n"}
-  - {name: nocsr_ecall,      expect: illegal, reference: none, only: [v1.31b, v1.4b, workb], asm: "li x1, 5\n ecall\n li x3, 7\n"}
-  - {name: nocsr_mret,       expect: illegal, reference: none, only: [v1.31b, v1.4b, workb], asm: "li x1, 5\n mret\n li x3, 7\n"}
-  - {name: nocsr_load,       expect: illegal, reference: none, only: [v1.31b, v1.4b, workb], asm: "li x1, 0x18001\n lw x2, 0(x1)\n li x3, 7\n"}
-  - {name: nocsr_store,      expect: illegal, reference: none, only: [v1.31b, v1.4b, workb], asm: "li x1, 0x18001\n sh x1, 0(x1)\n li x3, 7\n"}
-  - {name: nocsr_jump,       expect: illegal, reference: none, only: [v1.31b, v1.4b, workb], asm: "li x1, 0x102\n jr x1\n li x3, 7\n"}
+  - {name: nocsr_csrr,       expect: illegal, reference: none, only: [v1.31b, v1.4b, v1.5b, workb], asm: "li x1, 5\n csrr x2, mcycle\n li x3, 7\n"}
+  - {name: nocsr_ecall,      expect: illegal, reference: none, only: [v1.31b, v1.4b, v1.5b, workb], asm: "li x1, 5\n ecall\n li x3, 7\n"}
+  - {name: nocsr_mret,       expect: illegal, reference: none, only: [v1.31b, v1.4b, v1.5b, workb], asm: "li x1, 5\n mret\n li x3, 7\n"}
+  - {name: nocsr_load,       expect: illegal, reference: none, only: [v1.31b, v1.4b, v1.5b, workb], asm: "li x1, 0x18001\n lw x2, 0(x1)\n li x3, 7\n"}
+  - {name: nocsr_store,      expect: illegal, reference: none, only: [v1.31b, v1.4b, v1.5b, workb], asm: "li x1, 0x18001\n sh x1, 0(x1)\n li x3, 7\n"}
+  - {name: nocsr_jump,       expect: illegal, reference: none, only: [v1.31b, v1.4b, v1.5b, workb], asm: "li x1, 0x102\n jr x1\n li x3, 7\n"}
   # ... but not when they are on the wrong path of a taken branch
   - name: illegal_wrong_path
     asm: |

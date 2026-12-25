@@ -2,6 +2,7 @@
 
 With csr=True the programs also use CSR instructions, and trap on purpose: illegal
 instructions, misaligned accesses and jumps, ecall, ebreak. These need Spike as reference.
+With m=True they multiply and divide, often with operands that are special cases.
 """
 import random
 
@@ -10,6 +11,8 @@ ALU_IMM = "addi andi ori xori slti sltiu".split()
 SHIFT_IMM = "slli srli srai".split()
 LOADS = [("lb", 1), ("lbu", 1), ("lh", 2), ("lhu", 2), ("lw", 4)]
 STORES = [("sb", 1), ("sh", 2), ("sw", 4)]
+MULDIV = "mul mul mulh mulhsu mulhu div divu rem remu".split()
+SPECIAL = [0, 0, 1, -1, -1, 2, -2**31, 2**31 - 1, 0xffff, 0x10000, -0x8000]
 BRANCHES = "beq bne blt bge bltu bgeu".split()
 
 # CSRs whose value does not depend on timing or on the implementation
@@ -51,7 +54,7 @@ def system_instruction(r, reg, target):
     return r.choice(["ecall", "ebreak", "fence"])
 
 
-def generate(seed, length, csr=False):
+def generate(seed, length, csr=False, m=False):
     r = random.Random(seed)
     # Few registers and a small data window, so that dependencies are frequent.
     # x10 = data pointer and x11 = jalr target are never picked as destinations.
@@ -75,6 +78,11 @@ def generate(seed, length, csr=False):
         target = f"L{min(length, i + r.randint(1, 5))}"  # forward only: always terminates
         if csr and r.random() < .3:
             out.append(f"L{i}:\n    {system_instruction(r, reg, target)}")
+            continue
+        if m and r.random() < .35:
+            if r.random() < .3:
+                out.append(f"    li {reg()}, {r.choice(SPECIAL)}")
+            out.append(f"L{i}:\n    {r.choice(MULDIV)} {reg()}, {reg()}, {reg()}")
             continue
         k = r.random()
         if k < .30:   ins = f"{r.choice(ALU)} {reg()}, {reg()}, {reg()}"
