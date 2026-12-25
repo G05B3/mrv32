@@ -10,7 +10,7 @@ The Roadmap and Long-Term Goals in `README.md` are loose ideas, not decisions. D
 ## Layout
 
 - `HW/RTL/*.sv`: the **working copy** of the core; edit here.
-- `HW/RTL/core_v1.0/`, `core_v1.1/`, `core_v1.2/`, `core_v1.3/`, `core_v1.31/`: frozen snapshots for comparison; don't edit. New RTL features become a new `core_v<version>` snapshot with a section in `HW/RTL/README.md`.
+- `HW/RTL/core_v1.0/`, `core_v1.1/`, `core_v1.2/`, `core_v1.3/`, `core_v1.31/`, `core_v1.4/`: frozen snapshots for comparison; don't edit. New RTL features become a new `core_v<version>` snapshot with a section in `HW/RTL/README.md`.
 - `HW/RTL/mem_dual_port.sv`, `peripherals.sv`: simulation memory (2-cycle reads) and UART/TOHOST model, shared by all core versions.
 - `HW/RTL/instant_mem.sv`: zero-latency alternative that defines the same module name; never compile both. Does not work with v1.3 and later.
 - `Tests/`: test runner (`mrvtest.py`), YAML suites, random program generator. Format described in `Tests/README.md`.
@@ -25,7 +25,8 @@ The Roadmap and Long-Term Goals in `README.md` are loose ideas, not decisions. D
 - v1.0: one instruction in flight. v1.1: 5-stage in-order pipeline (IF/ID/EX/MEM/WB) with MEM->EX and WB->EX forwarding, a load-use stall, and branches/jumps resolved in MEM.
 - v1.2: same pipeline; CSR accesses, exceptions and `mret` happen in MEM and share the branch flush (`redirect`).
 - Up to v1.3 the register file is read in EX. From v1.31 on it is read in ID, which also picks the forwarding source; load and CSR results are forwarded from WB only, with a one-cycle stall if used right away.
-- `ZICSR` (parameter of `mrv32_core`, v1.31 on): 0 leaves out CSRs and traps, and any exception stops the core with `illegal_instr`. The tools call this configuration `v1.31b`, or `workb` for the working copy.
+- `ZICSR` (parameter of `mrv32_core`, v1.31 on): 0 leaves out CSRs and traps, and any exception stops the core with `illegal_instr`. The tools call this configuration `v1.31b`, `v1.4b`, or `workb` for the working copy.
+- v1.4 fetch: a BTB (`mrv32_btb.sv`) predicts the request after the current one; its tags are partial, so any instruction can carry a prediction and MEM checks them all. There is no static prediction in ID by default. Parameters `BTB_ENTRIES`, `STATIC_PREDICT`, `FETCH_DEPTH`; the measurements behind the defaults are in `HW/RTL/README.md`.
 - The LSU is blocking: loads stall the pipeline until the data arrives. From v1.3 on, requests are sent in the first MEM cycle and stores do not stall.
 - v1.3 fetch: a flush empties the buffer and refetches in the same cycle, dropping stale responses. JAL and backward branches are predicted taken in ID (`predict`); MEM fixes mispredictions (`redirect`). Up to v1.2, wrong-path entries drained one by one.
 - Bubbles must be real NOPs: the hazard logic uses the decoded fields without checking the valid bit.

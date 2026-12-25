@@ -63,7 +63,7 @@ tests:
 `expect` is one of `tohost <code>`, `loop` (the same PC retired twice in a row), `illegal`, or
 `limit` (reached `max_instrs`). Without it, any ending except `limit` is accepted, as long as both
 sides agree. `illegal` only applies to `iss` tests: with the other references the core takes its trap.
-Cores without Zicsr (`v1.31b`, `workb`) have no traps, so there it also works with `reference: none`.
+Cores without Zicsr (`v1.31b`, `v1.4b`, `workb`) have no traps, so there it also works with `reference: none`.
 A test marked `xfail` that starts passing is reported as `XPASS` and counts as a failure.
 
 ## Benchmarks

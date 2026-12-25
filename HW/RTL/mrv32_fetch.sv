@@ -32,7 +32,7 @@
 import mrv32_pkg::*;
 
 module mrv32_fetch #(
-    parameter integer DEPTH = 8,  // power of two
+    parameter integer DEPTH = 4,  // power of two
     parameter integer BTB_ENTRIES = 16
 ) (
     input  logic                  clk,

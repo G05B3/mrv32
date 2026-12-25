@@ -17,6 +17,7 @@ HW/
     ├── core_v1.2/
     ├── core_v1.3/
     ├── core_v1.31/
+    ├── core_v1.4/
     └── <current RTL sources>
 ```
 
@@ -291,6 +292,61 @@ The parameter `ZICSR` of `mrv32_core` selects whether the CSR unit exists. `ZICS
 "Stops" means that the core raises `illegal_instr` and stays on the faulting instruction: older instructions complete, and nothing after it takes effect. Only a reset gets it going again.
 
 The test runner and the synthesis scripts accept `v1.31b` like any other version (and `workb` for the working copy without Zicsr).
+
+---
+
+## v1.4 — Branch Target Buffer
+
+v1.4 executes the same instructions as v1.31 and predicts branches and jumps while they are being fetched. `ZICSR = 0` works as in v1.31 and is called **v1.4b**.
+
+### Prediction
+
+`mrv32_btb.sv` is a direct-mapped table with one entry per branch or jump: a partial tag, the target and a 2-bit counter.
+
+- Every request is looked up in the next cycle, just in time to choose the request after it. Keeping the lookup out of the request cycle keeps it off the redirect path.
+- Taken branches and jumps get an entry, including `JALR`, so function returns are predicted too. A `JALR` that changes its target is mispredicted once per change.
+- MEM checks the direction and target of every prediction. Tags are only 8 bits, so code 16 KiB apart can share an entry and a prediction can hit on any instruction. That costs cycles, never correctness.
+
+Cycles lost per event, with the default memory latency of 2:
+
+| Event | v1.31 | v1.4 |
+|---|---|---|
+| Taken branch or jump, predicted by the BTB | – | 0 |
+| `JAL`, taken backward branch, no entry yet | 2 | 4 |
+| Taken forward branch, `JALR`, no entry yet | 4 | 4 |
+| Any misprediction | 4 | 4 |
+
+### Shorter paths
+
+Branch targets and return addresses (PC + 4) are added in EX. Before, MEM or WB added them and passed the sum on to fetch or the ALU in the same cycle.
+
+### Parameters and how the defaults were chosen
+
+| Parameter of `mrv32_core` | Default | Meaning |
+|---|---|---|
+| `BTB_ENTRIES` | 16 | Power of two, or 0 for no BTB |
+| `STATIC_PREDICT` | 0 | 1 adds the static prediction of v1.3 in ID, for branches without an entry |
+| `FETCH_DEPTH` | 4 | Instructions the fetch unit can buffer (8 up to v1.31) |
+
+Measured on MRVBench (small sizes) and SKY130 (after placement and clock tree, 4 ns target). "Overall" is cycles and clock combined, compared with v1.31:
+
+| Entries | Static | Buffer | Clock | Cell area | Fewer cycles | Overall |
+|---|---|---|---|---|---|---|
+| v1.31 | yes | 8 | 211 MHz | 0.153 mm² | 1.00x | 1.00x |
+| 0 | yes | 8 | 223 MHz | 0.150 mm² | 1.00x | 1.06x |
+| 16 | yes | 8 | 221 MHz | 0.183 mm² | 1.21x | 1.27x |
+| 8 | no | 8 | 235 MHz | 0.166 mm² | 1.20x | 1.34x |
+| 16 | no | 8 | 227 MHz | 0.177 mm² | 1.21x | 1.30x |
+| **16** | **no** | **4** | **236 MHz** | **0.167 mm²** | **1.21x** | **1.35x** |
+| 32 | no | 8 | 226 MHz | 0.202 mm² | 1.22x | 1.31x |
+
+Differences of a few percent are noise.
+
+- **Entries:** 8 are nearly enough for these small programs. 16 help `dotprod` and `quicksort`, 32 mostly `conv2d` (1.25x instead of 1.15x). Larger programs would gain more from a bigger table.
+- **Static prediction:** with 16 or more entries, it saves less than 1.5% of the cycles of any program, and it costs area. It matters more for programs with many branches that run only a few times.
+- **Buffer:** 4 is as good as 8 for memory latencies of 2 and 3. At 4 and 5, three kernels took up to 7% and 12% more cycles, so slower memory needs 8 again.
+
+The parameters can still be changed; the combinations above pass the tests. To try others, change the defaults in `mrv32_core.sv`.
 
 ---
 

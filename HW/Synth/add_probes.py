@@ -21,6 +21,8 @@ for name, pins in re.findall(r"^\s*sky130_fd_sc_hd__\w*df\w+\s+\\(\S+)\s*\((.*?)
         name = f"mrv_rf.registers[{30 - n // 32}][{n % 32}]"
     elif m := re.fullmatch(r"(fetch\.(?:wantq|readyq))\[(\d)\]", name):  # declared as [0:7], same thing
         name = f"{m[1]}[{7 - int(m[2])}]"
+    elif m := re.fullmatch(r"(fetch\.btb\.gen_table\.targets\[\d+\])\[(\d+)\]", name):  # declared as [..:2], named from 0
+        name = f"{m[1]}[{int(m[2]) + 2}]"
     rtl.append("rtl." + name)
     gates.append(re.search(r"\.Q\s*\((.*?)\)\s*(?:,|$)", pins, re.S)[1].strip() + " ")
 

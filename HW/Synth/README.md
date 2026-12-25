@@ -41,8 +41,11 @@ Memories are not included. Typical conditions (25 °C, 1.8 V), after placement a
 | v1.3 | 169 MHz | 0.159 mm² | 4.65x | 3.94x |
 | v1.31 | 211 MHz | 0.153 mm² | 4.65x | 4.91x |
 | v1.31b (no Zicsr) | 224 MHz | 0.132 mm² | 4.65x | 5.21x |
+| v1.4 | 236 MHz | 0.167 mm² | 5.62x | 6.63x |
+| v1.4b (no Zicsr) | 224 MHz | 0.144 mm² | 5.62x | 6.30x |
 
-The speed-ups are averages (geometric means) over MRVBench, small sizes. Treat differences of a few percent as noise.
+The speed-ups are averages (geometric means) over MRVBench, small sizes. Treat differences of about 5% as noise: v1.4b
+has less logic than v1.4 and still came out slower.
 Routing costs more speed: v1.3 ends up at 141 MHz and v1.31 at 192 MHz (see `HW/Phys/README.md`).
 
 What limits the clock:

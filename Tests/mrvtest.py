@@ -197,7 +197,8 @@ def find_spike():
 
 
 # Configurations of a core that have a name of their own: folder and core parameters
-VARIANTS = {"v1.31b": ("v1.31", ".ZICSR(0)"), "workb": ("work", ".ZICSR(0)")}
+VARIANTS = {"v1.31b": ("v1.31", ".ZICSR(0)"), "v1.4b": ("v1.4", ".ZICSR(0)"),
+            "workb": ("work", ".ZICSR(0)")}
 
 
 def build_core(core, latency):

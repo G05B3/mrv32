@@ -7,8 +7,8 @@
 // Architecture:
 //   - RV32I + Zicsr, machine mode only, no interrupts
 //   - Fetch predicts branches and jumps it has seen before with a BTB (see mrv32_btb)
-//   - Static prediction in ID for those without an entry: JAL and backward branches
-//     are predicted taken and restart fetch right away
+//   - Optional static prediction in ID for those without an entry: JAL and backward
+//     branches are predicted taken and restart fetch right away
 //   - Mispredictions, traps and mret restart fetch from MEM: `redirect` flushes the
 //     younger instructions
 //   - Registers are read in ID, which also picks where EX takes each operand from:
@@ -21,7 +21,9 @@
 //     exception (including every SYSTEM instruction) the core raises illegal_instr and stays
 //     on that instruction. Nothing after it takes effect.
 //   - BTB_ENTRIES: size of the BTB, a power of two, or 0 for none
-//   - STATIC_PREDICT = 0 leaves out the static prediction in ID
+//   - STATIC_PREDICT = 1 adds the static prediction in ID
+//   - FETCH_DEPTH: instructions the fetch unit can buffer, a power of two. 4 is enough for
+//     memory latencies up to 3 cycles
 //
 // Author: Martim Bento
 // Date  : 24/12/2026
@@ -32,7 +34,8 @@ import mrv32_pkg::*;
 module mrv32_core #(
     parameter bit ZICSR = 1'b1,
     parameter integer BTB_ENTRIES = 16,
-    parameter bit STATIC_PREDICT = 1'b1,
+    parameter bit STATIC_PREDICT = 1'b0,
+    parameter integer FETCH_DEPTH = 4,
     parameter logic [31:0] PERIPH_BASE = 32'h10000000,
     parameter logic [31:0] PERIPH_END = 32'h10001000
 ) (
@@ -90,7 +93,7 @@ logic btb_update, take_branch;
 logic [31:0] jal_target;
 
 /** Fetch **/
-mrv32_fetch #(.BTB_ENTRIES(BTB_ENTRIES)) fetch(.clk(clk), .rst_n(rst_n), .a_rvalid(a_rvalid), .a_valid(a_valid), .a_addr(a_addr),
+mrv32_fetch #(.DEPTH(FETCH_DEPTH), .BTB_ENTRIES(BTB_ENTRIES)) fetch(.clk(clk), .rst_n(rst_n), .a_rvalid(a_rvalid), .a_valid(a_valid), .a_addr(a_addr),
                 .a_wdata(a_wdata), .a_wstrb(a_wstrb), .a_rdata(a_rdata), .instr(instr_if), .pc(pc_if),
                 .instr_valid(instr_valid_fetch), .flush(redirect | predict), .flush_target(redirect ? redirect_target : predict_target), .stall(stall | load_stall),
                 .pred(pred_if), .update(btb_update), .update_pc(pc_mem), .update_taken(take_branch), .update_target(jal_target), .update_pred(pred_mem));
