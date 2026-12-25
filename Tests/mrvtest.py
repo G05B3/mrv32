@@ -31,7 +31,7 @@ SUITES, BUILD = ROOT / "Tests/suites", ROOT / "build"
 PREFIX = os.environ.get("RISCV_PREFIX", "riscv64-unknown-elf-")
 TIMEOUT = 300  # seconds of wall time per tool invocation
 SPIKE_TIMEOUT = 60
-DEFAULTS = {"max_instrs": 20000, "cflags": [], "xfail": None, "expect": None, "reference": "iss", "skip": [], "only": [], "suffix": "",
+DEFAULTS = {"max_instrs": 20000, "cflags": [], "xfail": None, "expect": None, "reference": "iss", "skip": [], "only": [], "needs": [], "lacks": [], "suffix": "",
             "fast_memory": False}
 REFERENCES = ("iss", "spike", "none")
 # Spike has its own devices in the first pages, so its programs are linked here and the
@@ -199,19 +199,27 @@ def find_spike(has_m):
     return {"path": Path(path), "hash": key, "dtb": dtb, "args": spike_args}
 
 
-# Configurations of a core that have a name of their own: folder and core parameters.
-# A final b means without Zicsr, a final i without the M extension.
+# From v1.6 on a plain name means RV32I, and _zicsr and _m add extensions, in any combination.
+EXTENSIONS = {"zicsr": ".ZICSR(1)", "m": ".RV32M(1)"}
+# Before that a plain name had them all: a final b means without Zicsr, a final i without M
 VARIANTS = {"v1.31b": ("v1.31", ".ZICSR(0)"), "v1.4b": ("v1.4", ".ZICSR(0)"),
-            "workb": ("work", ".ZICSR(0)"),
-            "v1.5b": ("v1.5", ".ZICSR(0)"), "v1.5i": ("v1.5", ".RV32M(0)"), "worki": ("work", ".RV32M(0)")}
+            "v1.5b": ("v1.5", ".ZICSR(0)"), "v1.5i": ("v1.5", ".RV32M(0)")}
+
+
+def core_config(core):
+    """Folder name and parameters of a core name such as work_zicsr_m."""
+    if core in VARIANTS:
+        return VARIANTS[core]
+    m = re.fullmatch(rf"(.+?)((?:_(?:{'|'.join(EXTENSIONS)}))*)", core)
+    return m[1], ",".join(p for e, p in EXTENSIONS.items() if e in m[2].split("_"))
 
 
 def build_core(core, args):
     latency = args.slow_memory or args.mem_latency
-    source_name, params = VARIANTS.get(core, (core, ""))
+    source_name, params = core_config(core)
     d = RTL if source_name == "work" else RTL / f"core_{source_name}"
     if not d.is_dir():
-        d = Path(core).resolve()
+        d = Path(source_name).resolve()
     if not (d / "mrv32_core.sv").is_file():
         raise TestError(f"no core '{core}'")
     pkg, top = d / "mrv32_pkg.sv", d / "mrv32_core.sv"
@@ -221,7 +229,11 @@ def build_core(core, args):
         if shutil.which("iverilog") else ""
     source = top.read_text()
     defines = []
-    if "load_stall" in source:
+    if "load_wait" in source:
+        defines = ["-DHAS_LOAD_WAIT"]
+        if latency == 1:  # the core must not expect data later than it comes
+            params = ",".join(filter(None, [params, ".LOAD_STAGES(1)"]))
+    elif "load_stall" in source:
         flush = "redirect" if "redirect" in source else "take_branch"
         defines = ["-DHAS_LOAD_STALL", f"-DFLUSH_SIGNAL=core.{flush}"]
     profile = bool(defines)
@@ -242,9 +254,16 @@ def build_core(core, args):
             tmp.unlink()
             raise TestError("undeclared names in the RTL:\n  " + "\n  ".join(implicit))
         tmp.rename(out)
-    label = core if d.is_relative_to(RTL) else d.name
+    label = core if d.is_relative_to(RTL) else Path(core).name
+
+    def has(parameter):
+        value = re.search(rf"\.{parameter}\((\d)\)", params) or re.search(rf"parameter bit {parameter} = 1'b(\d)", source)
+        return bool(value) and value[1] == "1"
+    features = {name for name, there in {
+        "zicsr": has("ZICSR") if "parameter bit ZICSR" in source else (d / "mrv32_csr.sv").is_file(),
+        "m": has("RV32M")}.items() if there}
     return {"path": out, "hash": key, "name": label, "iverilog": version, "profile": profile,
-            "has_m": "parameter bit RV32M" in source and ".RV32M(0)" not in params}
+            "features": features, "has_m": "m" in features}
 
 
 def compile_program(test, has_m=False):
@@ -777,7 +796,8 @@ def main():
         runs = []  # (test, core, compiled with M)
         for t in tests:
             for c in built:
-                if c["name"] not in t["skip"] and (not t["only"] or c["name"] in t["only"]):
+                if (c["name"] not in t["skip"] and (not t["only"] or c["name"] in t["only"])
+                        and set(t["needs"]) <= c["features"] and not set(t["lacks"]) & c["features"]):
                     m = uses_m(t, c, args)
                     # The ISS only models RV32I
                     runs.append(({**t, "reference": "spike"} if m and t["reference"] == "iss" else t, c, m))

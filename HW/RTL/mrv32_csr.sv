@@ -45,6 +45,7 @@ module mrv32_csr #(
     output logic [31:0] trap_vector,
     output logic [31:0] mepc,
 
+    input  logic        advance,       // the instruction in MEM leaves it: change state now, not before
     input  logic        retire         // an instruction leaves MEM without trapping
 );
   import mrv32_pkg::*;
@@ -107,7 +108,9 @@ module mrv32_csr #(
       mcycle <= mcycle + 64'd1;
       if (retire) minstret <= minstret + 64'd1;
 
-      if (trap) begin
+      if (!advance) begin
+        // wait
+      end else if (trap) begin
         mepc   <= {trap_pc[31:2], 2'b00};
         mcause <= trap_cause;
         mtval  <= trap_val;

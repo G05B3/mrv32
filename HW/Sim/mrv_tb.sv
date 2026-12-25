@@ -96,7 +96,7 @@ module mrv_tb #(
   wire        rd_wen     = core.rf_wen;
   wire [4:0]  rd_addr    = core.rf_waddr;
   wire [31:0] rd_data    = core.rf_wdata;
-  // Stores complete in MEM, one stage before they retire
+  // Stores complete in MEM, some stages before they retire
   wire        store_done = core.instr_valid_mem && core.mem_wen_mem && core.lsu_done;
   wire [31:0] store_addr = core.alu_result_mem;
   wire [31:0] store_data = core.rs2_mem;
@@ -106,7 +106,13 @@ module mrv_tb #(
   // Every cycle either retires an instruction or is lost to one of these. What is left
   // over is lost to refetching after branches, jumps and traps (plus start-up).
   integer load_stalls = 0, store_stalls = 0, use_stalls = 0, div_stalls = 0;
-`ifdef HAS_LOAD_STALL  // pipelined cores (v1.1 and later)
+`ifdef HAS_LOAD_WAIT  // v1.6 and later: a load can hold up any instruction behind it
+  always @(posedge clk) if (rst_n) begin
+    if (core.load_wait)     load_stalls = load_stalls + 1;
+    else if (core.div_wait) div_stalls  = div_stalls + 1;
+    else if (core.load_stall && !core.redirect) use_stalls = use_stalls + 1;
+  end
+`elsif HAS_LOAD_STALL  // pipelined cores (v1.1 and later)
   always @(posedge clk) if (rst_n) begin
     if (core.stall) begin
       if (core.mem_ren_mem)      load_stalls  = load_stalls + 1;
@@ -138,8 +144,10 @@ module mrv_tb #(
   endtask
 
   // ---------------- Commit log ----------------
-  logic        st_pending = 0;
-  logic [31:0] st_addr, st_data, last_pc;
+  logic [99:0] st_queue [$];     // stores that have not retired yet: pc, address, data, strobes
+  logic [31:0] st_pc, st_addr, st_data, last_pc;
+  logic [3:0]  st_strb;
+  logic        st_pending;
   integer      st_size;
   integer      cycles = 0, retired = 0, idle = 0;
   logic        done = 0;
@@ -161,6 +169,17 @@ module mrv_tb #(
 
     if (retire) begin
       retired = retired + 1;
+      st_pending = 0;
+      if (st_queue.size() > 0) begin
+        {st_pc, st_addr, st_data, st_strb} = st_queue[0];
+        st_pending = (st_pc == retire_pc);
+        if (st_pending) void'(st_queue.pop_front());
+        case (st_strb)
+          WSTRB_B: begin st_size = 1; st_data = {24'd0, st_data[7:0]};  end
+          WSTRB_H: begin st_size = 2; st_data = {16'd0, st_data[15:0]}; end
+          default: st_size = 4;
+        endcase
+      end
       $fwrite(log_fd, "%08x", retire_pc);
       if (rd_wen)     $fwrite(log_fd, " x%0d=%08x", rd_addr, rd_data);
       if (st_pending) $fwrite(log_fd, " mem%0d[%08x]=%08x", st_size, st_addr, st_data);
@@ -171,22 +190,13 @@ module mrv_tb #(
         finish_run($sformatf("tohost %0d", st_data));
       else if (retired > 1 && retire_pc == last_pc) finish_run("loop");
       else if (retired >= max_instrs) finish_run("limit");
-      last_pc    = retire_pc;
-      st_pending = 0;
+      last_pc = retire_pc;
     end
 
     if (illegal_instr && stop_on_illegal != 0) finish_run("illegal");
     else if (idle >= HANG_CYCLES)  finish_run("hang");
     else if (cycles >= max_cycles) finish_run("timeout");
 
-    if (store_done) begin
-      st_pending = 1;
-      st_addr    = store_addr;
-      case (store_strb)
-        WSTRB_B: begin st_size = 1; st_data = {24'd0, store_data[7:0]};  end
-        WSTRB_H: begin st_size = 2; st_data = {16'd0, store_data[15:0]}; end
-        default: begin st_size = 4; st_data = store_data;                end
-      endcase
-    end
+    if (store_done) st_queue.push_back({core.pc_mem, store_addr, store_data, store_strb});
   end
 endmodule

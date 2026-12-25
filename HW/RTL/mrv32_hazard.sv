@@ -1,44 +1,67 @@
 //==============================================================================
-// Module: mrv32_hazard v1.31
+// Module: mrv32_hzdu v1.6
 //------------------------------------------------------------------------------
 // Description:
-//   Hazard detection unit for MRV32.
+//   Finds the newest value of one source register, for the instruction in ID.
+//   The core has one of these per operand.
 //
-// Responsibilities:
-//  - Detect data hazards between EX/MEM and ID stages
-//
-// Output:
-//   - Control signals for EX, MEM, WB
-//
-// Version v1.1 notes:
-//   Designed to be compatible with fully pipelined operation.
+// Operation:
+//   - Looks for the youngest older instruction that writes the register, in EX, MEM, the
+//     stages between MEM and WB, and WB. Without one, the register file has the value
+//   - If its result is already in a register, takes it now: `value`
+//   - If it will be in a register when this instruction is in EX, says where: from_mem,
+//     from_mw (first stage after MEM) or from_wb (load data)
+//   - Otherwise the instruction must wait in ID: `not_ready`
 //
 // Author: Martim Bento
-// Date  : 06/10/2026
+// Date  : 25/12/2026
 //==============================================================================
 
-module mrv32_hzdu (
-    input logic reg_wen_ex,
-    input logic [4:0] rd_ex, // alu_result_ex
-    input logic reg_wen_mem,
-    input logic [4:0] rd_mem, // alu_result_mem
-    input logic [4:0] rs1_id,
-    input logic [4:0] rs2_id,
-    input logic rs2_id_used,
-    input logic late_ex, // the instruction in EX has its result only in WB (load, CSR, multiply, divide)
-    output logic fwd_rs1_ex,
-    output logic fwd_rs2_ex,
-    output logic fwd_rs1_mem,
-    output logic fwd_rs2_mem,
-    output logic load_stall
+module mrv32_hzdu #(
+    parameter integer LOAD_STAGES = 2
+) (
+    input  logic [4:0]  rs,
+    input  logic        used,       // the instruction reads this register
+
+    // Older instructions, youngest first
+    input  logic        ex_wen,
+    input  logic [4:0]  ex_rd,
+    input  logic        ex_late,    // no result yet at the end of EX (load, CSR, multiply, divide)
+    input  logic        mem_wen,
+    input  logic [4:0]  mem_rd,
+    input  logic        mem_load,   // no result yet at the end of MEM
+    input  logic [LOAD_STAGES:1]       mw_wen,
+    input  logic [LOAD_STAGES:1]       mw_load,
+    input  logic [LOAD_STAGES:1][4:0]  mw_rd,
+    input  logic [LOAD_STAGES:1][31:0] mw_result,
+    input  logic        wb_wen,
+    input  logic [4:0]  wb_rd,
+    input  logic [31:0] wb_data,
+    input  logic [31:0] rf_data,
+
+    output logic [31:0] value,
+    output logic        from_mem,
+    output logic        from_mw,
+    output logic        from_wb,
+    output logic        not_ready
 );
+    always_comb begin
+        value = rf_data;
+        {from_mem, from_mw, from_wb, not_ready} = 4'b0000;
 
-assign fwd_rs1_ex = (rd_ex == rs1_id) & reg_wen_ex & (rd_ex != 0);
-assign fwd_rs2_ex = (rd_ex == rs2_id) & reg_wen_ex & (rd_ex != 0) & rs2_id_used;
-
-assign fwd_rs1_mem = (rd_mem == rs1_id) & reg_wen_mem & (rd_mem != 0);
-assign fwd_rs2_mem = (rd_mem == rs2_id) & reg_wen_mem & (rd_mem != 0) & rs2_id_used;
-
-assign load_stall = late_ex & ((rd_ex == rs1_id) | ((rd_ex == rs2_id) & rs2_id_used)) & (rd_ex != 0);
-
+        // From the oldest to the youngest, so that the youngest one wins
+        if (used && rs != 5'd0) begin
+            if (wb_wen && wb_rd == rs) value = wb_data;
+            for (int k = LOAD_STAGES; k >= 1; k--)
+                if (mw_wen[k] && mw_rd[k] == rs) begin
+                    value     = mw_result[k];
+                    from_wb   = mw_load[k] && (k == LOAD_STAGES);
+                    not_ready = mw_load[k] && (k != LOAD_STAGES);
+                end
+            if (mem_wen && mem_rd == rs)
+                {from_mem, from_mw, from_wb, not_ready} = {1'b0, !mem_load, 1'b0, mem_load};
+            if (ex_wen && ex_rd == rs)
+                {from_mem, from_mw, from_wb, not_ready} = {!ex_late, 1'b0, 1'b0, ex_late};
+        end
+    end
 endmodule

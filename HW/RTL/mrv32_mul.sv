@@ -26,6 +26,8 @@
 module mrv32_mul (
     input  logic        clk,
 
+    input  logic        hold,      // both stages wait
+
     // EX
     input  logic        active,    // a multiplication is in EX
     input  logic [2:0]  funct3,
@@ -65,9 +67,8 @@ module mrv32_mul (
     mrv32_csa #(.ROWS(16)) csa3(.in(layer2), .out(layer3));
     mrv32_csa #(.ROWS(11)) csa4(.in(layer3), .out(layer4));
 
-    // No enable: while the multiplication waits in EX, this is simply recalculated
     logic upper;
-    always_ff @(posedge clk) begin
+    always_ff @(posedge clk) if (!hold) begin
         saved <= layer4;
         upper <= (funct3 != MUL);
     end
