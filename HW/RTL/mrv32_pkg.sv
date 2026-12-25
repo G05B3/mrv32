@@ -137,4 +137,12 @@ package mrv32_pkg;
   localparam int unsigned XLEN    = 32;
   localparam int unsigned REGADDR = 5;
 
+  // Branch prediction made for an instruction; travels with it to MEM
+  typedef struct packed {
+    logic                  taken;
+    logic                  hit;      // it had a BTB entry ...
+    logic [1:0]            counter;  // ... with this counter
+    logic [ADDR_WIDTH-1:2] target;   // the bits above come from the PC
+  } pred_t;
+
 endpackage : mrv32_pkg
