@@ -10,7 +10,9 @@
 //   (hang: nothing retired for HANG_CYCLES cycles)
 //
 // Plusargs: PROG=<hex> LOG=<file> MAX_INSTRS=<n> MAX_CYCLES=<n> VCD=<file>
-//           STOP_ON_ILLEGAL=<0|1>  0 lets the core's own trap handler deal with it
+//           PIPE=<file>    what is in each pipeline stage in every cycle, for Tests/pipeline.py
+//           STOP_ON_ILLEGAL=<0|1|2>  0 lets the core's own trap handler deal with it, 2 only if
+//                    there is one (mtvec is not 0)
 //
 // Works with every core version that keeps the internal signal names used in
 // the "Core probes" section.
@@ -196,6 +198,40 @@ module mrv_tb #(
     r_imiss   = imisses;
   endtask
 
+`ifdef HAS_READY  // v1.6 and later
+  // ---------------- Pipeline trace ----------------
+  // <cycle>|<region>|<address requested>|<PC in ID, EX, MEM, ..., WB>|<signals that decide what moves>
+  string  pipe_path;
+  integer pipe_fd = 0;
+  initial if ($value$plusargs("PIPE=%s", pipe_path)) pipe_fd = $fopen(pipe_path, "w");
+
+  task pipe_cell(input logic there, input logic [31:0] cell_pc);
+    if (there) $fwrite(pipe_fd, "%h ", cell_pc);
+    else       $fwrite(pipe_fd, "- ");
+  endtask
+
+  always @(posedge clk) if (rst_n && pipe_fd != 0) begin
+    $fwrite(pipe_fd, "%0d|%0d|", cycles, region);
+    pipe_cell(a_valid && a_ready, core.fetch.req_addr);
+    $fwrite(pipe_fd, "|");
+    pipe_cell(core.iv_if_id, core.pc_id);
+    pipe_cell(core.instr_valid_ex || core.illegal_ex, core.pc_ex);
+    pipe_cell(core.instr_valid_mem || core.illegal_mem, core.pc_mem);
+    for (int k = 1; k <= core.LOAD_STAGES; k++)
+      pipe_cell(core.mw_valid[k], core.mw_pc[k]);
+    pipe_cell(core.instr_valid_wb, core.pc_wb);
+    $fwrite(pipe_fd, "|%b%b%b%b%b%b%b\n", core.stall, core.load_stall, core.load_wait, core.redirect,
+            core.redirect || core.predict, core.fetch.deliver, core.trap);
+  end
+`endif
+
+  logic no_handler;
+`ifdef HAS_TRAPS
+  assign no_handler = (core.trap_vector == 32'd0);
+`else
+  assign no_handler = 1'b1;
+`endif
+
   // ---------------- Commit log ----------------
   logic [99:0] st_queue [$];     // stores that have not retired yet: pc, address, data, strobes
   logic [31:0] st_pc, st_addr, st_data, last_pc;
@@ -246,7 +282,7 @@ module mrv_tb #(
       last_pc = retire_pc;
     end
 
-    if (illegal_instr && stop_on_illegal != 0) finish_run("illegal");
+    if (illegal_instr && (stop_on_illegal == 1 || (stop_on_illegal == 2 && no_handler))) finish_run("illegal");
     else if (idle >= HANG_CYCLES)  finish_run("hang");
     else if (cycles >= max_cycles) finish_run("timeout");
 

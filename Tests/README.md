@@ -38,6 +38,21 @@ C programs are compiled with the M extension for cores that have it (v1.5 on), a
 Spike instead of the ISS. `--ref iss` or `--no-m` compiles them without it. So cores with and without M run different
 code in a comparison, which is the point: it shows what M brings.
 
+### Pipeline diagrams
+
+`make pipeline PROG=vadd` runs a program and shows how its instructions move through the pipeline (v1.6 and later):
+
+```
+00000350  lw x15,0(x11)                    F..DXM12W
+00000354  lw x14,0(x12)                     F..DXM12W
+00000360  add x15,x15,x14                      F..D.XM12W     waits one cycle for x14
+```
+
+It starts at the timed part of a benchmark, or at the beginning. `AT=100:40` shows 40 instructions from number 100 on, counting
+fetched ones. The whole run goes to `build/sim/<program>-<core>/pipeline.kanata`, for the
+[Konata](https://github.com/shioyadan/Konata) viewer. `ARGS=--slow-memory` works as usual. The converter (`Tests/pipeline.py`) checks
+every cycle against the core and stops if they disagree.
+
 Two options for performance work (pass them with `ARGS="..."` when using make):
 
 - `--profile` shows the instruction mix and where the cycles go for every program (see Benchmarks).

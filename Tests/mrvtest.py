@@ -23,7 +23,7 @@ from pathlib import Path
 import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import gen_random
+import gen_random, pipeline
 
 ROOT = Path(__file__).resolve().parent.parent
 RTL, SIM, SW = ROOT / "HW/RTL", ROOT / "HW/Sim", ROOT / "SW"
@@ -257,6 +257,8 @@ def build_core(core, args):
         defines.append("-DHAS_READY")
     elif caches:
         raise TestError(f"{core_name} cannot work with a cache (v1.6 and later can)")
+    if "trap_vector" in source:
+        defines.append("-DHAS_TRAPS")
     if "i" in caches:
         srcs.insert(1, d / "mrv32_icache.sv")
         defines.append(f"-DICACHE_BYTES={caches['i']}")
@@ -288,7 +290,7 @@ def build_core(core, args):
         "zicsr": has("ZICSR") if "parameter bit ZICSR" in source else (d / "mrv32_csr.sv").is_file(),
         "m": has("RV32M")}.items() if there}
     return {"path": out, "hash": key, "name": label, "iverilog": version, "profile": profile,
-            "features": features, "has_m": "m" in features}
+            "features": features, "has_ready": "a_ready" in source, "has_m": "m" in features}
 
 
 def compile_program(test, has_m=False):
@@ -572,9 +574,14 @@ def simulate(test, core, args):
     d = BUILD / "sim" / f"{test['name']}-{core['name']}"
     d.mkdir(parents=True, exist_ok=True)
     cmd = ["vvp", "-n", core["path"], f"+PROG={test['hex']}", "+LOG=/dev/null",
-           f"+MAX_INSTRS={args.max_instrs or 2**31 - 1}", f"+MAX_CYCLES={2**31 - 1}"]
+           f"+MAX_INSTRS={args.max_instrs or 2**31 - 1}", f"+MAX_CYCLES={2**31 - 1}",
+           f"+STOP_ON_ILLEGAL={2 if 'zicsr' in core['features'] else 1}"]
     if args.vcd:
         cmd.append("+VCD=wave.vcd")
+    if args.pipeline is not None:
+        if not core["has_ready"]:
+            raise TestError(f"{core['name']} has no pipeline trace (v1.6 and later have)")
+        cmd.append("+PIPE=pipeline.log")
     if shutil.which("stdbuf"):
         cmd = ["stdbuf", "-oL", *cmd]  # line by line, instead of all at the end
     stats = []
@@ -604,6 +611,11 @@ def simulate(test, core, args):
     how = ENDINGS.get(end, end) if code is None else f"exit code {code}"
     print(f"--- {core['name']}: {how} | {instrs:,} instructions, {cycles:,} cycles, CPI {cycles / max(instrs, 1):.2f}"
           f" | {time.monotonic() - start:.1f} s")
+    if args.pipeline is not None:
+        first, _, count = args.pipeline.partition(":")
+        text, total = pipeline.convert(d / "pipeline.log", test["elf"], d / "pipeline.kanata",
+                                       int(first) if first else None, int(count or 40))
+        print(f"\n{text}\n\n{total:,} instructions fetched. All of them, for the Konata viewer: {rel(d / 'pipeline.kanata')}")
     return 0 if code is not None or end == "loop" else 1  # the exit code is for the user to judge
 
 
@@ -756,6 +768,8 @@ def main():
                          "tests that must end in 'illegal' keep their own")
     ap.add_argument("--sim", action="store_true", help="only run one program on the RTL and show what it prints: "
                     "no reference, no comparison, no instruction limit (unless -n)")
+    ap.add_argument("--pipeline", nargs="?", const="", metavar="FIRST:COUNT", help="with --sim: show how instructions move "
+                    "through the pipeline (default: 40 from the start of the timed part, or of the program)")
     ap.add_argument("--no-m", action="store_true", help="compile C programs without the M extension on every core "
                     "(implied by --ref iss)")
     ap.add_argument("-k", "--filter", help="only run tests whose name contains this text")
@@ -779,6 +793,8 @@ def main():
         raise TestError("--slow-memory must be at least 1")
     if args.random_memory is not None and (args.random_memory < 2 or args.slow_memory):
         raise TestError("--random-memory must be at least 2, and excludes --slow-memory")
+    if args.pipeline is not None and not (args.sim and re.fullmatch(r"\d*(:\d+)?", args.pipeline)):
+        raise TestError("--pipeline needs --sim, and FIRST:COUNT must be two numbers, as in 100:40")
     if args.list or not args.targets:
         for p in sorted(SUITES.glob("*.yaml")):
             print(f"{p.stem:14} {(yaml.safe_load(p.read_text()) or {}).get('description', '')}")

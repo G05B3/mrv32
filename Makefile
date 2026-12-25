@@ -7,6 +7,7 @@
 #   make run PROG=dotprod              run one program (name or path)
 #   make run PROG=x.c REF=spike        ... compared with Spike instead of the ISS (CSRs, traps)
 #   make sim PROG=x.c                  just run a program on the RTL and show what it prints
+#   make pipeline PROG=vadd [AT=100:40]  show how instructions move through the pipeline
 #   make wave PROG=dotprod             run one program and open GTKWave
 #   make suites                        list the suites
 #   make spike                         build Spike, the reference for CSR tests (once, some minutes)
@@ -34,7 +35,7 @@ SPIKE_JOBS ?= 3
 # What a suite needs before it can run
 NEEDS := $(if $(filter all rv32ui rv32um rv32mi,$(SUITE)),riscv-tests) $(if $(SPIKE),,$(if $(filter iss,$(REF)),,spike))
 
-.PHONY: help test memtest run sim wave suites riscv-tests spike synth pnr gatesim timing clean
+.PHONY: help test memtest run sim pipeline wave suites riscv-tests spike synth pnr gatesim timing clean
 
 help:
 	@sed -n 's/^#   //p' Makefile
@@ -55,6 +56,11 @@ run: $(if $(SPIKE),,$(if $(filter iss,$(REF)),,spike))
 sim:
 	$(if $(PROG),,$(error usage: make sim PROG=<name or path>))
 	@$(RUN) $(PROG) $(CORE_FLAGS) --sim $(ARGS)
+
+AT ?=
+pipeline:
+	$(if $(PROG),,$(error usage: make pipeline PROG=<name or path> [AT=<first>:<count>]))
+	@$(RUN) $(PROG) $(CORE_FLAGS) --sim --pipeline "$(AT)" $(ARGS)
 
 wave: $(if $(SPIKE),,$(if $(filter iss,$(REF)),,spike))
 	$(if $(PROG),,$(error usage: make wave PROG=<name or path>))

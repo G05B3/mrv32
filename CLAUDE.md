@@ -49,6 +49,7 @@ make test SUITE=benchmarks CORES="v1.0 work" # compare core versions
 make run PROG=dotprod                        # one program, by name or path
 make run PROG=x.s REF=spike                  # ... compared with Spike instead of the ISS (needed for CSRs/traps)
 make sim PROG=x.c                            # only run it on the RTL and show what it prints (mrv_printf)
+make pipeline PROG=vadd                      # how instructions move through the pipeline, as text and for the Konata viewer (v1.6 on)
 make wave PROG=hazard1                       # compare one program and open GTKWave
 make test SUITE=benchmarks                   # metric tables: speed-ups, instruction mix, lost cycles (also .csv)
 make test SUITE=benchmarks_large             # larger inputs, several minutes, not part of `all`
