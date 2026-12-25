@@ -25,6 +25,9 @@ for name, pins in re.findall(r"^\s*sky130_fd_sc_hd__\w*df\w+\s+\\(\S+)\s*\((.*?)
         name = f"{m[1]}[{int(m[2]) + 2}]"
     elif m := re.fullmatch(r"(gen_m\.mul\.saved)\[(\d+)\]", name):  # 8 rows of 64 bits, numbered in one go
         name = f"{m[1]}[{int(m[2]) // 64}][{int(m[2]) % 64}]"
+    elif m := re.fullmatch(r"(mw_result|mw_pc|mw_rd|mw_size)\[(\d+)\]", name):  # one entry per stage from M1 on, numbered in one go
+        width = {"mw_rd": 5, "mw_size": 4}.get(m[1], 32)
+        name = f"{m[1]}[{int(m[2]) // width + 1}][{int(m[2]) % width}]"
     rtl.append("rtl." + name)
     gates.append(re.search(r"\.Q\s*\((.*?)\)\s*(?:,|$)", pins, re.S)[1].strip() + " ")
 

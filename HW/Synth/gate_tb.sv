@@ -26,7 +26,7 @@ module gate_tb;
     #1 rst_n = 1;
   end
 
-  logic                  a_valid, a_rvalid, b_valid, b_rvalid;
+  logic                  a_valid, a_ready, a_rvalid, b_valid, b_ready, b_rvalid;
   logic [ADDR_WIDTH-1:0] a_addr, b_addr;
   logic [31:0]           a_wdata, a_rdata, b_wdata, b_rdata;
   logic [3:0]            a_wstrb, b_wstrb;
@@ -39,6 +39,9 @@ module gate_tb;
 `endif
   mrv32_core #(`CORE_PARAMS) rtl (
     .clk(clk), .rst_n(rst_n),
+`ifdef HAS_READY  // v1.6 and later
+    .a_ready(a_ready), .b_ready(b_ready),
+`endif
     .a_valid(a_valid), .a_addr(a_addr), .a_wdata(a_wdata), .a_wstrb(a_wstrb),
     .a_rdata(a_rdata), .a_rvalid(a_rvalid),
     .b_valid(b_valid), .b_addr(b_addr), .b_wdata(b_wdata), .b_wstrb(b_wstrb),
@@ -54,6 +57,9 @@ module gate_tb;
 
   mrv32_core_gates gates (
     .clk(clk), .rst_n(rst_n),
+`ifdef HAS_READY
+    .a_ready(a_ready), .b_ready(b_ready),
+`endif
     .a_valid(g_a_valid), .a_addr(g_a_addr), .a_wdata(g_a_wdata), .a_wstrb(g_a_wstrb),
     .a_rdata(a_rdata), .a_rvalid(a_rvalid),
     .b_valid(g_b_valid), .b_addr(g_b_addr), .b_wdata(g_b_wdata), .b_wstrb(g_b_wstrb),
@@ -68,7 +74,12 @@ module gate_tb;
   wire  [PROBES-1:0] differ = rtl_probe ^ probe;  // X where the RTL has no defined value yet
 
 
+`ifdef HAS_READY  // random delays, so that all reasons to wait occur
+  random_mem #(.MEM_BYTES(MEM_BYTES), .ADDR_WIDTH(ADDR_WIDTH), .MAX_LATENCY(4)) mem (
+    .a_ready(a_ready), .b_ready(b_ready),
+`else
   dual_port_byte_mem #(.MEM_BYTES(MEM_BYTES), .ADDR_WIDTH(ADDR_WIDTH), .RD_LATENCY(2)) mem (
+`endif
     .clk(clk), .rst_n(rst_n),
     .a_valid(a_valid), .a_addr(a_addr), .a_wdata(a_wdata), .a_wstrb(a_wstrb),
     .a_rdata(a_rdata), .a_rvalid(a_rvalid),

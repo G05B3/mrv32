@@ -19,6 +19,7 @@ case ${core}_ in *_zicsr_*) params=".ZICSR(1)" ;; esac
 case ${core}_ in *_m_*) params="$params${params:+,}.RV32M(1)" ;; esac
 [ -z "$params" ] || params="-DCORE_PARAMS=$params"
 dir=$root/HW/RTL; [ "$base" = work ] || dir=$dir/core_$base
+ready=; ! grep -q a_ready "$dir/mrv32_core.sv" || ready=-DHAS_READY
 
 results=$root/build/flow/$core-${period}ns/results/sky130hd/mrv32_$core/base
 netlist=$results/6_final.v
@@ -40,8 +41,8 @@ python3 "$root/HW/Synth/add_probes.py" "$netlist" "$work/probed.v" "$work/probes
 sed -E 's/^(  )reg (.*);$/\1reg \2= $random(seed);/; s/^  input clk;/  integer seed = `SEED;\n  input clk;/' \
     "$work/gates.v" > "$work/init.v"
 sim=$work/seed${SEED:-1}.vvp
-iverilog -g2012 $params -I"$work" -s gate_tb -o "$sim" "$dir/mrv32_pkg.sv" \
-    -DSEED="${SEED:-1}" $(ls "$dir"/mrv32_*.sv | grep -v mrv32_pkg) "$root/HW/RTL/mem_dual_port.sv" \
+iverilog -g2012 $params $ready -I"$work" -s gate_tb -o "$sim" "$dir/mrv32_pkg.sv" \
+    -DSEED="${SEED:-1}" $(ls "$dir"/mrv32_*.sv | grep -vE "mrv32_(pkg|cache)") "$root/HW/RTL/mem_dual_port.sv" "$root/HW/RTL/mem_random.sv" \
     "$root/HW/Synth/gate_tb.sv" "$work/init.v" 2>&1 | grep -v "sorry: constant selects" || true
 status=0
 for test in "$@"; do
