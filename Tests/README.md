@@ -44,6 +44,8 @@ Two options for performance work (pass them with `ARGS="..."` when using make):
 - `--mem-latency N` changes the memory read latency (default 2). Results must stay correct for any N.
 - `--slow-memory [N]` replaces the ideal memory with one that behaves like a separate chip (`HW/RTL/mem_slow.sv`): instructions
   and data share it, and it serves one request at a time, each taking N cycles (default 10). Simulations take about ten times longer.
+- `--random-memory [N]` answers each request after a random time of 2 to N cycles (default 8, `HW/RTL/mem_random.sv`). Not for
+  measurements: it finds bugs that fixed timing hides. `make memtest` runs the directed and random tests on all of these memories.
 
 A suite picks its reference (`reference:`), and `--ref spike` / `REF=spike` overrides it:
 
@@ -64,7 +66,8 @@ defaults:                    # apply to every test in this file
   max_instrs: 20000
   expect: tohost 0           # how the program must end
   reference: iss             # or spike, or none for self-checking tests (needs expect)
-  skip: [v1.0]               # cores that lack the feature (or `only:` to list the ones that run it)
+  needs: [zicsr]             # only for cores with these extensions (zicsr, m); `lacks:` is the opposite
+  skip: [v1.0]               # cores that cannot run it (or `only:` to list the ones that can)
 tests:
   - source: SW/Programs/MRVBench/*.c   # path or glob, from the repo root
     exclude: [vadd]
@@ -72,7 +75,7 @@ tests:
     name: vadd_O2            # needed when one program appears twice
     cflags: -O2
     suffix: _x               # added to every name, when a glob is used twice
-    fast_memory: true        # counts exact cycles, so leave it out with --slow-memory
+    fast_memory: true        # counts exact cycles, so leave it out with --slow-memory and --random-memory
   - name: small_test         # inline assembly
     asm: |
       li x1, 5

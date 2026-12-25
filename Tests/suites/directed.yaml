@@ -135,6 +135,159 @@ tests:
 
   # Unsupported instructions must stop the core. The frozen snapshots have known bugs here.
   # ebreak is a real instruction from v1.2 on (tested in the csr suite)
+  # Two loads in a row and the first result used 1 to 5 instructions later, as either operand or
+  # as store data. With --random-memory the second load is often much later than the first
+  - name: load_distances
+    expect: loop
+    asm: |
+      li    x10, 0x18000
+      li    x1, 0x1234567
+      li    x2, 0x7654321
+      sw    x1, 0(x10)
+      sw    x2, 4(x10)
+      li    x9, 12
+      1:
+      lw    x3, 0(x10)
+      lw    x4, 4(x10)
+      add   x7, x3, x7
+      add   x8, x8, x4
+      sw    x7, 0(x10)
+      sw    x8, 4(x10)
+      lw    x3, 0(x10)
+      lw    x4, 4(x10)
+      add   x7, x7, x3
+      add   x8, x8, x4
+      sw    x7, 0(x10)
+      sw    x8, 4(x10)
+      lw    x3, 0(x10)
+      lw    x4, 4(x10)
+      sw    x3, 8(x10)
+      add   x8, x8, x4
+      sw    x7, 0(x10)
+      sw    x8, 4(x10)
+      lw    x3, 0(x10)
+      lw    x4, 4(x10)
+      addi x20, x20, 1
+      add   x7, x3, x7
+      add   x8, x8, x4
+      sw    x7, 0(x10)
+      sw    x8, 4(x10)
+      lw    x3, 0(x10)
+      lw    x4, 4(x10)
+      addi x20, x20, 1
+      add   x7, x7, x3
+      add   x8, x8, x4
+      sw    x7, 0(x10)
+      sw    x8, 4(x10)
+      lw    x3, 0(x10)
+      lw    x4, 4(x10)
+      addi x20, x20, 1
+      sw    x3, 8(x10)
+      add   x8, x8, x4
+      sw    x7, 0(x10)
+      sw    x8, 4(x10)
+      lw    x3, 0(x10)
+      lw    x4, 4(x10)
+      addi x20, x20, 1
+      addi x21, x21, 1
+      add   x7, x3, x7
+      add   x8, x8, x4
+      sw    x7, 0(x10)
+      sw    x8, 4(x10)
+      lw    x3, 0(x10)
+      lw    x4, 4(x10)
+      addi x20, x20, 1
+      addi x21, x21, 1
+      add   x7, x7, x3
+      add   x8, x8, x4
+      sw    x7, 0(x10)
+      sw    x8, 4(x10)
+      lw    x3, 0(x10)
+      lw    x4, 4(x10)
+      addi x20, x20, 1
+      addi x21, x21, 1
+      sw    x3, 8(x10)
+      add   x8, x8, x4
+      sw    x7, 0(x10)
+      sw    x8, 4(x10)
+      lw    x3, 0(x10)
+      lw    x4, 4(x10)
+      addi x20, x20, 1
+      addi x21, x21, 1
+      addi x22, x22, 1
+      add   x7, x3, x7
+      add   x8, x8, x4
+      sw    x7, 0(x10)
+      sw    x8, 4(x10)
+      lw    x3, 0(x10)
+      lw    x4, 4(x10)
+      addi x20, x20, 1
+      addi x21, x21, 1
+      addi x22, x22, 1
+      add   x7, x7, x3
+      add   x8, x8, x4
+      sw    x7, 0(x10)
+      sw    x8, 4(x10)
+      lw    x3, 0(x10)
+      lw    x4, 4(x10)
+      addi x20, x20, 1
+      addi x21, x21, 1
+      addi x22, x22, 1
+      sw    x3, 8(x10)
+      add   x8, x8, x4
+      sw    x7, 0(x10)
+      sw    x8, 4(x10)
+      lw    x3, 0(x10)
+      lw    x4, 4(x10)
+      addi x20, x20, 1
+      addi x21, x21, 1
+      addi x22, x22, 1
+      addi x23, x23, 1
+      add   x7, x3, x7
+      add   x8, x8, x4
+      sw    x7, 0(x10)
+      sw    x8, 4(x10)
+      lw    x3, 0(x10)
+      lw    x4, 4(x10)
+      addi x20, x20, 1
+      addi x21, x21, 1
+      addi x22, x22, 1
+      addi x23, x23, 1
+      add   x7, x7, x3
+      add   x8, x8, x4
+      sw    x7, 0(x10)
+      sw    x8, 4(x10)
+      lw    x3, 0(x10)
+      lw    x4, 4(x10)
+      addi x20, x20, 1
+      addi x21, x21, 1
+      addi x22, x22, 1
+      addi x23, x23, 1
+      sw    x3, 8(x10)
+      add   x8, x8, x4
+      sw    x7, 0(x10)
+      sw    x8, 4(x10)
+      addi  x9, x9, -1
+      bnez  x9, 1b
+      2: j 2b
+
+  # Loads from outside RAM return 0, also right after a real load. The low address bits point at code
+  - name: load_outside_ram
+    expect: loop
+    skip: [v1.0]
+    xfail: {v1.1: returns the data of the previous load, v1.2: returns the data of the previous load, v1.3: returns the data of the previous load, v1.31: returns the data of the previous load, v1.31b: returns the data of the previous load, v1.4: returns the data of the previous load, v1.4b: returns the data of the previous load, v1.5: returns the data of the previous load, v1.5b: returns the data of the previous load, v1.5i: returns the data of the previous load}
+    asm: |
+      li    x1, 0x10000020
+      li    x2, 0x18000
+      sw    x1, 0(x2)
+      lw    x3, 0(x2)
+      lw    x4, 0(x1)
+      lw    x5, 0(x2)
+      lbu   x6, 1(x1)
+      add   x7, x4, x5
+      add   x8, x6, x3
+      1: j 1b
+
   - {name: illegal_ebreak,   expect: illegal, reference: none, lacks: [zicsr], xfail: {v1.1: illegal instructions are skipped in v1.1}, asm: "li x1, 5\n ebreak\n li x3, 7\n"}
   - {name: illegal_zero,     expect: illegal, xfail: {v1.1: illegal instructions are skipped in v1.1}, asm: "li x1, 5\n .word 0\n li x3, 7\n"}
   - {name: illegal_mul,      expect: illegal, lacks: [m], xfail: {v1.1: illegal instructions are skipped in v1.1}, asm: "li x1, 5\n .word 0x02208133\n li x3, 7\n"}

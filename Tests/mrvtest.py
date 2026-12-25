@@ -215,7 +215,7 @@ def core_config(core):
 
 
 def build_core(core, args):
-    latency = args.slow_memory or args.mem_latency
+    latency = args.slow_memory or args.random_memory or args.mem_latency
     source_name, params = core_config(core)
     d = RTL if source_name == "work" else RTL / f"core_{source_name}"
     if not d.is_dir():
@@ -224,7 +224,7 @@ def build_core(core, args):
         raise TestError(f"no core '{core}'")
     pkg, top = d / "mrv32_pkg.sv", d / "mrv32_core.sv"
     middle = sorted(p for p in d.glob("mrv32_*.sv") if p not in (pkg, top))
-    srcs = [pkg, *middle, top, RTL / ("mem_slow.sv" if args.slow_memory else "mem_dual_port.sv"), RTL / "peripherals.sv", SIM / "mrv_tb.sv"]
+    srcs = [pkg, *middle, top, RTL / ("mem_slow.sv" if args.slow_memory else "mem_random.sv" if args.random_memory else "mem_dual_port.sv"), RTL / "peripherals.sv", SIM / "mrv_tb.sv"]
     version = subprocess.run(["iverilog", "-V"], capture_output=True, text=True).stdout.split("\n")[0] \
         if shutil.which("iverilog") else ""
     source = top.read_text()
@@ -241,6 +241,8 @@ def build_core(core, args):
         defines.append(f"-DCORE_PARAMS={params}")
     if args.slow_memory:
         defines.append("-DSLOW_MEM")
+    elif args.random_memory:
+        defines.append("-DRANDOM_MEM")
     key = digest(*srcs, version, latency, *defines)
     out = BUILD / "rtl" / key[:12] / "sim.vvp"
     if not out.exists():
@@ -466,8 +468,8 @@ def run_one(test, core, refs, args, git):
     kind = test["reference"]
     ref = refs[kind, core["has_m"]]
     settings = {"max_instrs": args.max_instrs or test["max_instrs"], "reference": kind,
-                "mem_latency": args.mem_latency, "slow_memory": args.slow_memory}
-    max_cycles = settings["max_instrs"] * (60 + 10 * (args.slow_memory or args.mem_latency)) + 1000
+                "mem_latency": args.mem_latency, "slow_memory": args.slow_memory, "random_memory": args.random_memory}
+    max_cycles = settings["max_instrs"] * (60 + 10 * (args.slow_memory or args.random_memory or args.mem_latency)) + 1000
     key = digest(test["image"], core["hash"], ref["hash"], json.dumps(settings, sort_keys=True))
     d = BUILD / "runs" / test["name"] / f"{core['name']}-{key[:12]}"
     xfail = test["xfail"]
@@ -734,6 +736,8 @@ def main():
     ap.add_argument("--mem-latency", type=int, default=2, metavar="N", help="memory read latency (default: 2)")
     ap.add_argument("--slow-memory", type=int, nargs="?", const=10, metavar="N", help="one memory for instructions and "
                     "data that serves one request at a time, N cycles each (default without N: 10)")
+    ap.add_argument("--random-memory", type=int, nargs="?", const=8, metavar="N", help="a memory that answers after a "
+                    "random time, N cycles at most (default without N: 8). Finds bugs that fixed timing hides")
     ap.add_argument("--vcd", action="store_true", help="write wave.vcd in each run folder")
     ap.add_argument("--wave", action="store_true", help="like --vcd, then open GTKWave (single run only)")
     ap.add_argument("--list", action="store_true", help="list the available suites")
@@ -743,6 +747,8 @@ def main():
         raise TestError("--mem-latency must be at least 1")
     if args.slow_memory is not None and args.slow_memory < 1:
         raise TestError("--slow-memory must be at least 1")
+    if args.random_memory is not None and (args.random_memory < 2 or args.slow_memory):
+        raise TestError("--random-memory must be at least 2, and excludes --slow-memory")
     if args.list or not args.targets:
         for p in sorted(SUITES.glob("*.yaml")):
             print(f"{p.stem:14} {(yaml.safe_load(p.read_text()) or {}).get('description', '')}")
@@ -763,9 +769,9 @@ def main():
         old = unique.setdefault(t["name"], t)
         if old != t:
             raise TestError(f"two different tests are both named '{t['name']}'; give one a 'name'")
-    tests = [t for t in unique.values() if not (args.slow_memory and t["fast_memory"])]
+    tests = [t for t in unique.values() if not ((args.slow_memory or args.random_memory) and t["fast_memory"])]
     if not tests:
-        raise TestError("the selected test only works without --slow-memory")
+        raise TestError("the selected test only works without --slow-memory and --random-memory")
     if args.wave and len(tests) * len(cores) != 1:
         raise TestError("--wave needs exactly one test and one core")
     args.vcd = args.vcd or args.wave

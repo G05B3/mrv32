@@ -75,6 +75,8 @@ module mrv_tb #(
 
 `ifdef SLOW_MEM  // one request at a time, RD_LATENCY cycles each, instructions and data together
   slow_mem #(.MEM_BYTES(MEM_BYTES), .ADDR_WIDTH(ADDR_WIDTH), .LATENCY(RD_LATENCY)) mem (
+`elsif RANDOM_MEM  // answers after a random time, RD_LATENCY cycles at most
+  random_mem #(.MEM_BYTES(MEM_BYTES), .ADDR_WIDTH(ADDR_WIDTH), .MAX_LATENCY(RD_LATENCY)) mem (
 `else
   dual_port_byte_mem #(.MEM_BYTES(MEM_BYTES), .ADDR_WIDTH(ADDR_WIDTH), .RD_LATENCY(RD_LATENCY)) mem (
 `endif
