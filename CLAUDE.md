@@ -10,7 +10,7 @@ The Roadmap and Long-Term Goals in `README.md` are loose ideas, not decisions. D
 ## Layout
 
 - `HW/RTL/*.sv`: the **working copy** of the core; edit here.
-- `HW/RTL/core_v1.0/`, `core_v1.1/`, `core_v1.2/`, `core_v1.3/`, `core_v1.31/`, `core_v1.4/`, `core_v1.5/`, `core_v1.6/`: frozen snapshots for comparison; don't edit. New RTL features become a new `core_v<version>` snapshot with a section in `HW/RTL/README.md`.
+- `HW/RTL/core_v1.0/`, `core_v1.1/`, `core_v1.2/`, `core_v1.3/`, `core_v1.31/`, `core_v1.4/`, `core_v1.5/`, `core_v1.6/`, `core_v1.61/`: frozen snapshots for comparison; don't edit. New RTL features become a new `core_v<version>` snapshot with a section in `HW/RTL/README.md`.
 - `HW/RTL/mem_dual_port.sv`, `peripherals.sv`: simulation memory (2-cycle reads) and UART/TOHOST model, shared by all core versions.
 - `HW/RTL/mem_slow.sv`: same ports as `mem_dual_port.sv`, but one shared memory that serves one request at a time (`--slow-memory [N]`, 10 cycles each by default). Measure memory work on both.
 - `HW/RTL/mem_random.sv`: random delays (`--random-memory`), to find bugs that fixed timing hides.
@@ -34,6 +34,7 @@ The Roadmap and Long-Term Goals in `README.md` are loose ideas, not decisions. D
 - v1.4 fetch: a BTB (`mrv32_btb.sv`) predicts the request after the current one; its tags are partial, so any instruction can carry a prediction and MEM checks them all. There is no static prediction in ID by default. Parameters `BTB_ENTRIES`, `STATIC_PREDICT`, `FETCH_DEPTH`; the measurements behind the defaults are in `HW/RTL/README.md`.
 - M: the multiplier works in EX and MEM without stalling, the divider stalls in MEM. Their results are forwarded from WB only, like loads. The multiplier's adder tree is written out by hand because `*` was far too slow.
 - v1.6 loads do not stall: they send the request in MEM and pick up the data `LOAD_STAGES` (default 2) stages later, in the last stage before WB (M2). Users of the value wait in ID. The pipeline stalls only if the data is late (`load_wait`), the memory does not accept a request (`port_wait`, from `a_ready`/`b_ready`) or a division runs. Side effects in MEM must be gated by `!stall`.
+- v1.61: a taken branch over exactly one instruction drops it in EX (`drop`) instead of flushing (parameter `SKIP`). Nothing may take effect before MEM, or this breaks.
 - Up to v1.5 the LSU is blocking: loads stall the pipeline until the data arrives. From v1.3 on, requests are sent in the first MEM cycle and stores do not stall.
 - v1.3 fetch: a flush empties the buffer and refetches in the same cycle, dropping stale responses. JAL and backward branches are predicted taken in ID (`predict`); MEM fixes mispredictions (`redirect`). Up to v1.2, wrong-path entries drained one by one.
 - Bubbles must be real NOPs: the hazard logic uses the decoded fields without checking the valid bit.

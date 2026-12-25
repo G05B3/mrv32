@@ -261,6 +261,8 @@ def build_core(core, args):
         raise TestError(f"{core_name} cannot work with a cache (v1.6 and later can)")
     if "trap_vector" in source:
         defines.append("-DHAS_TRAPS")
+    if "skip_possible" in source:
+        defines.append("-DHAS_SKIP")
     if caches:
         srcs[1:1] = [d / "mrv32_cache_ram.sv", d / "mrv32_cache.sv"]
         defines += [f"-D{kind.upper()}CACHE_{what}={n}" for kind, cache in caches.items() for what, n in zip(("BYTES", "WAYS"), cache)]

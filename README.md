@@ -163,6 +163,11 @@ make test SUITE=benchmarks CORES="v1.6 v1.6+i2k+d2k" ARGS=--slow-memory
 
 ![Block diagram of v1.6](HW/RTL/mrv32_v1.6.svg)
 
+### RTL v1.61 – Conditional Skip
+
+- v1.6 plus one addition: a taken branch over a single instruction drops that instruction instead of restarting fetch
+- 1.04x fewer cycles on average, up to 1.19x with software multiplication, for almost no area
+
 See `HW/RTL/README.md` for the details of each version and `Tests/README.md` for running the tests.
 
 The v1.1 core has been validated against the current MRVBench suite (`vadd`, `memcpy`, and `dotprod`) and achieves an approximately 3× speedup over v1.0 on these benchmarks.

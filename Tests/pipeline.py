@@ -60,7 +60,7 @@ def follow(path):
                 if (where[name].pc if where[name] else None) != pc:
                     raise ValueError(f"cycle {cycle}: {name} has {pc}, expected {where[name] and hex(where[name].pc)}")
 
-            stall, load_stall, load_wait, redirect, refetch, deliver, trap, access, fetch_miss, load_miss = (c == "1" for c in moves.strip())
+            stall, load_stall, load_wait, redirect, refetch, deliver, trap, access, fetch_miss, load_miss, drop = (c == "1" for c in moves.strip())
             now = dict(where)
             # A cache looks up the last request that it accepted before this cycle
             if fetch_miss:
@@ -79,13 +79,15 @@ def follow(path):
                 for before, after in reversed(list(zip(chain, chain[1:]))):
                     where[after] = now[before] if before != "MEM" or not (stall or trapped) else None
             if not stall:
-                where["MEM"] = None if redirect else now["EX"]
+                where["MEM"] = None if redirect or drop else now["EX"]
                 where["EX"] = None if redirect or load_stall else now["ID"]
             if redirect:
                 where["ID"] = None
             elif not stall and not load_stall:
                 where["ID"] = fetching.pop(0) if deliver else None
             gone = fetching if refetch else []
+            if drop:
+                gone = [*gone, now["EX"]]
             if redirect:
                 gone = [*gone, now["EX"], now["ID"], trapped]
             for i in gone:
