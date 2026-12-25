@@ -4,8 +4,8 @@ Turns the core into a physical SKY130 layout with OpenROAD. Setup, assumptions a
 `HW/Synth/README.md`.
 
 ```bash
-make pnr CORES=v1.3 PERIOD=6.5      # about 30 minutes on a 2-core laptop, mostly detailed routing
-make gatesim CORES=v1.3 PERIOD=6.5  # compare the routed netlist with the RTL
+make pnr CORES=v1.31 PERIOD=5.0      # about 30 minutes on a 2-core laptop, mostly detailed routing
+make gatesim CORES=v1.31 PERIOD=5.0  # compare the routed netlist with the RTL
 ```
 
 Everything ends up in `build/flow/<core>-<period>ns/`, in a subfolder `sky130hd/mrv32_<core>/base/` of:
@@ -13,6 +13,23 @@ Everything ends up in `build/flow/<core>-<period>ns/`, in a subfolder `sky130hd/
 - `results/`: `6_final.gds` (layout), `6_final.v` (netlist), `6_final.odb` (OpenROAD database), `6_final.spef` (wire parasitics)
 - `reports/`: `6_finish.rpt` (timing, power), `5_route_drc.rpt` (design-rule violations, empty if there are none), and pictures of
   the layout such as `final_all.webp`
+
+## Results for v1.31
+
+Both built for 5.0 ns. v1.31b is the same core without Zicsr.
+
+| | v1.31 | v1.31b |
+|---|---|---|
+| Meets setup and hold timing at | **5.2 ns (192 MHz)** | **5.2 ns (192 MHz)** |
+| Standard cells | 17,775 (0.144 mm²) | 15,082 (0.122 mm²) |
+| Layout size | 0.279 mm², 52% filled | 0.238 mm², 52% filled |
+| Wire length | 0.55 m | 0.44 m |
+| Design-rule and antenna violations | 0 | 0 |
+| Signal slope / load limit violations | 0 / 0 | 11 / 1 |
+| Netlist matches the RTL | yes, 6 programs | yes, 3 programs |
+
+Tried: 5.0 ns (missed by 0.18 and 0.14 ns) and 5.2 to 6.2 ns in steps of 0.2. The same target hides that v1.31b could go faster,
+see `HW/Synth/README.md`. The slowest path of both forwards a result into the ALU.
 
 ## Results for v1.3
 
@@ -29,7 +46,7 @@ Everything ends up in `build/flow/<core>-<period>ns/`, in a subfolder `sky130hd/
 Neither layout meets the clock it was built for: the tools optimise with estimated wires, and the real ones turn out slower. A finished
 layout works at any slower clock, so the first row gives a period at which it was checked and does meet timing (tried: 6.5, 7.0, 7.1, 7.2 and 7.5 ns).
 
-The slowest path takes load data from the memory port through the forwarding logic and the ALU.
+The slowest path of v1.3 takes load data from the memory port through the forwarding logic and the ALU.
 
 This is a study, not something to manufacture: it covers a single corner, has no memories or I/O pads, was not compared with its
-schematic (LVS), and still has the few slope and load violations above.
+schematic (LVS), and some layouts still have the few slope and load violations above.

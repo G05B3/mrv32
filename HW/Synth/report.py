@@ -47,7 +47,7 @@ def main():
     common = set.intersection(*({t for c, t in placed if c == core} for core in cores)) if cores else set()
     if not common:
         sys.exit("error: the cores in the benchmark report have no common target period in build/flow")
-    target = 5.0 if 5.0 in common else min(common)
+    target = min(common)
     base = cores[0]
     print(f"\nMRVBench compared with {base} (geometric mean; clock after placement, {target} ns target)")
     print(f"{'core':<6} {'clock':>8} {'fewer cycles':>13} {'real speed-up':>14}")

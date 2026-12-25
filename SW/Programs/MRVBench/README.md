@@ -63,3 +63,4 @@ Cycles in the timed regions, small sizes, memory latency 2, GCC 13.2. The last c
 | **Average (geomean)** | | | | | **1.80x** |
 
 v1.1 and v1.2 take the same time because v1.2 only added CSRs and traps. Compared with v1.0, v1.3 is 4.65x faster on average.
+v1.31 and v1.31b take the same number of cycles as v1.3.

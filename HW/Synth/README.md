@@ -22,6 +22,7 @@ make synth CORES="v1.2 v1.3" PERIOD=5.0     # synthesise, place and build the cl
 make timing                                 # table of all results so far
 make timing BENCH=build/reports/<file>.json # ... combined with the cycles of a multi-core benchmark run
 make gatesim CORES=v1.3 PERIOD=5.0          # compare a netlist with its RTL (run `make test` first)
+make synth CORES=v1.31b PERIOD=4.5          # a final b leaves out Zicsr (v1.31b, workb)
 ```
 
 Results go to `build/flow/<core>-<period>ns/`. `PERIOD` is the target clock period in ns. The tools stop optimising once
@@ -30,23 +31,26 @@ achieved, estimated as the target minus the worst slack.
 
 ## Results
 
-Memories are not included. Typical conditions (25 °C, 1.8 V), after placement and clock tree, 5 ns target:
+Memories are not included. Typical conditions (25 °C, 1.8 V), after placement and clock tree, 4 ns target (faster than any version reaches):
 
 | Core | Clock | Cell area | Fewer cycles than v1.0 | Real speed-up over v1.0 |
 |---|---|---|---|---|
-| v1.0 | 199 MHz | 0.100 mm² | 1.00x | 1.00x |
-| v1.1 | 186 MHz | 0.130 mm² | 2.59x | 2.42x |
-| v1.2 | 167 MHz | 0.158 mm² | 2.59x | 2.17x |
-| v1.3 | 167 MHz | 0.154 mm² | 4.65x | 3.90x |
+| v1.0 | 200 MHz | 0.105 mm² | 1.00x | 1.00x |
+| v1.1 | 186 MHz | 0.134 mm² | 2.59x | 2.41x |
+| v1.2 | 168 MHz | 0.161 mm² | 2.59x | 2.18x |
+| v1.3 | 169 MHz | 0.159 mm² | 4.65x | 3.94x |
+| v1.31 | 211 MHz | 0.153 mm² | 4.65x | 4.91x |
+| v1.31b (no Zicsr) | 224 MHz | 0.132 mm² | 4.65x | 5.21x |
 
 The speed-ups are averages (geometric means) over MRVBench, small sizes. Treat differences of a few percent as noise.
-Routing costs more speed: v1.3 ends up at 141 MHz (see `HW/Phys/README.md`).
+Routing costs more speed: v1.3 ends up at 141 MHz and v1.31 at 192 MHz (see `HW/Phys/README.md`).
 
 What limits the clock:
 
 - v1.0, v1.1: selecting the operands (register file, forwarding) and using the ALU in the same cycle (EX).
 - v1.2: reading a CSR in MEM and forwarding it through the ALU in EX.
 - v1.3: load data arriving from memory in MEM and forwarded through the ALU in EX. Fetch address prediction is close behind.
+- v1.31, v1.31b: a result in WB forwarded through the ALU in EX. Fetch address prediction takes about as long in v1.31b, and slightly less in v1.31.
 
 ## Assumptions
 

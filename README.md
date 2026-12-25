@@ -63,6 +63,11 @@ MRV32 currently consists of two primary components:
 - Static branch prediction: jumps and backward branches predicted taken
 - Loads and stores sent one cycle earlier
 
+### RTL v1.31 – Higher Clock, Optional Zicsr
+
+- Same cycle counts as v1.3 on the benchmarks, with a higher clock: registers are read in ID, and load and CSR results are forwarded from WB only
+- v1.31b is the same core without the CSR unit and traps (parameter `ZICSR = 0`)
+
 See `HW/RTL/README.md` for the details of each version and `Tests/README.md` for running the tests.
 
 The v1.1 core has been validated against the current MRVBench suite (`vadd`, `memcpy`, and `dotprod`) and achieves an approximately 3× speedup over v1.0 on these benchmarks.

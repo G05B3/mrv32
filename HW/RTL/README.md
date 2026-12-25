@@ -16,6 +16,7 @@ HW/
     ├── core_v1.1/
     ├── core_v1.2/
     ├── core_v1.3/
+    ├── core_v1.31/
     └── <current RTL sources>
 ```
 
@@ -262,6 +263,34 @@ In the current suite (compiled with `-O2`), v1.3 is 1.80x faster than v1.2 on av
 ### Memory interface
 
 The fetch unit needs responses in order and at least one cycle after the request, so `instant_mem.sv` no longer works with this version. Memory latencies of 1, 2, 3, 4 and 7 cycles have been tested.
+
+---
+
+## v1.31 — Higher Clock, Optional Zicsr
+
+v1.31 executes the same instructions as v1.3 in the same number of cycles, with one exception (see "CSR results"). It shortens the slowest paths, so that the clock can be faster, and makes the CSR unit optional.
+
+### Shorter paths
+
+- **Load data:** no longer forwarded from MEM to EX. The path existed but was never used, because the load-use stall already keeps the consumer out of EX until the load is in WB. This was proven formally on the v1.3 logic.
+- **Operands:** the register file is read in ID instead of EX, and ID also decides where each operand will come from: the value read, MEM or WB. EX only selects. If an instruction has to wait in EX, it saves an operand that leaves WB in the meantime.
+- **CSR results:** forwarded from WB only. An instruction that uses a CSR value right after the instruction that reads it waits one cycle, as after a load.
+
+`HW/Synth/README.md` shows what this does to the clock.
+
+### v1.31b — without Zicsr
+
+The parameter `ZICSR` of `mrv32_core` selects whether the CSR unit exists. `ZICSR = 1` (default) is v1.31. `ZICSR = 0` is called **v1.31b**: plain RV32I, without CSRs, counters or traps. Both are the same source, in `core_v1.31/`.
+
+| | v1.31 | v1.31b |
+|---|---|---|
+| CSR instructions, `ECALL`, `EBREAK`, `MRET`, `WFI` | supported | unsupported instructions |
+| `FENCE` | no-op | no-op |
+| Unsupported instruction, misaligned access or jump target | trap to `mtvec` | the core stops |
+
+"Stops" means that the core raises `illegal_instr` and stays on the faulting instruction: older instructions complete, and nothing after it takes effect. Only a reset gets it going again.
+
+The test runner and the synthesis scripts accept `v1.31b` like any other version (and `workb` for the working copy without Zicsr).
 
 ---
 
