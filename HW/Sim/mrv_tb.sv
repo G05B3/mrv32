@@ -80,7 +80,6 @@ module mrv_tb #(
 
   // A request counts when the memory is ready. Older cores do not wait for that
   logic mem_a_ready, mem_b_ready;
-  assign b_ready = mem_b_ready;
 `ifdef HAS_READY
   localparam logic WAITS = 1'b1;
 `else
@@ -94,10 +93,10 @@ module mrv_tb #(
   logic [31:0]           ma_rdata;
 `ifdef ICACHE_BYTES
   localparam integer A_WORDS = LINE_BYTES / 4;
-  mrv32_icache #(.BYTES(`ICACHE_BYTES), .LINE_BYTES(LINE_BYTES)) icache (
+  mrv32_cache #(.BYTES(`ICACHE_BYTES), .LINE_BYTES(LINE_BYTES)) icache (
     .clk(clk), .rst_n(rst_n),
-    .valid(a_valid), .ready(a_ready), .addr(a_addr), .rvalid(a_rvalid), .rdata(a_rdata),
-    .m_valid(ma_valid), .m_ready(mem_a_ready), .m_addr(ma_addr), .m_rvalid(ma_rvalid), .m_rdata(ma_rdata)
+    .valid(a_valid), .ready(a_ready), .addr(a_addr), .wdata(32'd0), .wstrb(4'd0), .rvalid(a_rvalid), .rdata(a_rdata),
+    .m_valid(ma_valid), .m_ready(mem_a_ready), .m_addr(ma_addr), .m_wdata(), .m_wstrb(), .m_rvalid(ma_rvalid), .m_rdata(ma_rdata)
   );
   assign icache_miss = icache.miss;
 `else
@@ -110,10 +109,36 @@ module mrv_tb #(
   assign icache_miss = 1'b0;
 `endif
 
+  // The same for data
+  logic                  mb_valid, mb_rvalid, dcache_miss;
+  logic [ADDR_WIDTH-1:0] mb_addr;
+  logic [31:0]           mb_wdata, mb_rdata;
+  logic [3:0]            mb_wstrb;
+`ifdef DCACHE_BYTES
+  localparam integer B_WORDS = LINE_BYTES / 4;
+  mrv32_cache #(.BYTES(`DCACHE_BYTES), .LINE_BYTES(LINE_BYTES)) dcache (
+    .clk(clk), .rst_n(rst_n),
+    .valid(b_valid), .ready(b_ready), .addr(b_addr), .wdata(b_wdata), .wstrb(b_wstrb), .rvalid(b_rvalid), .rdata(b_rdata),
+    .m_valid(mb_valid), .m_ready(mem_b_ready), .m_addr(mb_addr), .m_wdata(mb_wdata), .m_wstrb(mb_wstrb),
+    .m_rvalid(mb_rvalid), .m_rdata(mb_rdata)
+  );
+  assign dcache_miss = dcache.miss;
+`else
+  localparam integer B_WORDS = 1;
+  assign b_ready     = mem_b_ready;
+  assign mb_valid    = b_valid;
+  assign mb_addr     = b_addr;
+  assign mb_wdata    = b_wdata;
+  assign mb_wstrb    = b_wstrb;
+  assign b_rvalid    = mb_rvalid;
+  assign b_rdata     = mb_rdata;
+  assign dcache_miss = 1'b0;
+`endif
+
 `ifdef SLOW_MEM  // one request at a time, RD_LATENCY cycles each, instructions and data together
-  slow_mem #(.MEM_BYTES(MEM_BYTES), .ADDR_WIDTH(ADDR_WIDTH), .LATENCY(RD_LATENCY), .A_WORDS(A_WORDS)) mem (
+  slow_mem #(.MEM_BYTES(MEM_BYTES), .ADDR_WIDTH(ADDR_WIDTH), .LATENCY(RD_LATENCY), .A_WORDS(A_WORDS), .B_WORDS(B_WORDS)) mem (
 `elsif RANDOM_MEM  // answers after a random time, RD_LATENCY cycles at most
-  random_mem #(.MEM_BYTES(MEM_BYTES), .ADDR_WIDTH(ADDR_WIDTH), .MAX_LATENCY(RD_LATENCY), .A_WORDS(A_WORDS)) mem (
+  random_mem #(.MEM_BYTES(MEM_BYTES), .ADDR_WIDTH(ADDR_WIDTH), .MAX_LATENCY(RD_LATENCY), .A_WORDS(A_WORDS), .B_WORDS(B_WORDS)) mem (
 `else
   dual_port_byte_mem #(.MEM_BYTES(MEM_BYTES), .ADDR_WIDTH(ADDR_WIDTH), .RD_LATENCY(RD_LATENCY)) mem (
 `endif
@@ -125,8 +150,8 @@ module mrv_tb #(
 `endif
     .a_valid(ma_valid & (mem_a_ready | !WAITS)), .a_addr(ma_addr), .a_wdata(a_wdata), .a_wstrb(a_wstrb),
     .a_rdata(ma_rdata), .a_rvalid(ma_rvalid),
-    .b_valid(b_valid & (mem_b_ready | !WAITS)), .b_addr(b_addr), .b_wdata(b_wdata), .b_wstrb(b_wstrb),
-    .b_rdata(b_rdata), .b_rvalid(b_rvalid)
+    .b_valid(mb_valid & (mem_b_ready | !WAITS)), .b_addr(mb_addr), .b_wdata(mb_wdata), .b_wstrb(mb_wstrb),
+    .b_rdata(mb_rdata), .b_rvalid(mb_rvalid)
   );
 `ifdef SLOW_MEM
   assign mem_a_ready = 1'b1;
@@ -173,21 +198,24 @@ module mrv_tb #(
   end
 `endif
 
-  integer imisses = 0;
-  always @(posedge clk) if (rst_n && icache_miss) imisses = imisses + 1;
+  integer imisses = 0, dmisses = 0;  // instruction and load misses
+  always @(posedge clk) if (rst_n) begin
+    if (icache_miss) imisses = imisses + 1;
+    if (dcache_miss) dmisses = dmisses + 1;
+  end
 
   // ---------------- Timed regions ----------------
   // Programs mark the part worth measuring by writing to BENCH_ADDR (SW/Lib/mrv32_bench.h).
   // Both ends are taken when the marker store retires.
   localparam logic [31:0] BENCH_ADDR = 32'h10000030;
   integer region = 0;
-  integer r_cycles, r_retired, r_load, r_store, r_use, r_div, r_imiss;
+  integer r_cycles, r_retired, r_load, r_store, r_use, r_div, r_imiss, r_dmiss;
 
   task mark_region(input integer id);
     if (region != 0)
-      $display("\nMRV_REGION id=%0d cycles=%0d instret=%0d load=%0d store=%0d load_use=%0d div=%0d imiss=%0d", region,
+      $display("\nMRV_REGION id=%0d cycles=%0d instret=%0d load=%0d store=%0d load_use=%0d div=%0d imiss=%0d dmiss=%0d", region,
                cycles - r_cycles, retired - r_retired, load_stalls - r_load, store_stalls - r_store,
-               use_stalls - r_use, div_stalls - r_div, imisses - r_imiss);
+               use_stalls - r_use, div_stalls - r_div, imisses - r_imiss, dmisses - r_dmiss);
     region    = id;
     r_cycles  = cycles;
     r_retired = retired;
@@ -196,6 +224,7 @@ module mrv_tb #(
     r_use     = use_stalls;
     r_div     = div_stalls;
     r_imiss   = imisses;
+    r_dmiss   = dmisses;
   endtask
 
 `ifdef HAS_READY  // v1.6 and later
@@ -246,8 +275,8 @@ module mrv_tb #(
       done = 1;
       $fdisplay(log_fd, "END %s", reason);
       $fclose(log_fd);
-      $display("\nMRV_STATS cycles=%0d instret=%0d load=%0d store=%0d load_use=%0d div=%0d imiss=%0d end=%s", cycles, retired,
-               load_stalls, store_stalls, use_stalls, div_stalls, imisses, reason);
+      $display("\nMRV_STATS cycles=%0d instret=%0d load=%0d store=%0d load_use=%0d div=%0d imiss=%0d dmiss=%0d end=%s", cycles, retired,
+               load_stalls, store_stalls, use_stalls, div_stalls, imisses, dmisses, reason);
       $finish;
     end
   endtask

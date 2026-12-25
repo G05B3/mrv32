@@ -49,9 +49,13 @@ code in a comparison, which is the point: it shows what M brings.
 ```
 
 It starts at the timed part of a benchmark, or at the beginning. `AT=100:40` shows 40 instructions from number 100 on, counting
-fetched ones. The whole run goes to `build/sim/<program>-<core>/pipeline.kanata`, for the
-[Konata](https://github.com/shioyadan/Konata) viewer. `ARGS=--slow-memory` works as usual. The converter (`Tests/pipeline.py`) checks
-every cycle against the core and stops if they disagree.
+fetched ones. In `build/sim/<program>-<core>/` it also saves:
+
+- `pipeline.html`: the whole run, to scroll, zoom and jump through in a browser. The strip on top shows where the run is slow
+- `pipeline.svg`: the part shown in the terminal, as a picture
+- `pipeline.kanata`: the whole run for the [Konata](https://github.com/shioyadan/Konata) viewer
+
+`ARGS=--slow-memory` works as usual. The converter (`Tests/pipeline.py`) checks every cycle against the core and stops if they disagree.
 
 Two options for performance work (pass them with `ARGS="..."` when using make):
 

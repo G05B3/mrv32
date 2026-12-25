@@ -207,14 +207,14 @@ VARIANTS = {"v1.31b": ("v1.31", ".ZICSR(0)"), "v1.4b": ("v1.4", ".ZICSR(0)"),
 
 
 def cache_config(core):
-    """Splits work+i2k into the core name and its cache sizes in bytes."""
+    """Splits work+i1k+d1k (instruction and data cache) into the core name and its cache sizes in bytes."""
     name, *caches = core.split("+")
     sizes = {}
     for c in caches:
-        m = re.fullmatch(r"(i)(\d+)(k?)", c)
+        m = re.fullmatch(r"([id])(\d+)(k?)", c)
         size = int(m[2]) * (1024 if m[3] else 1) if m else 0
         if size < 32 or size & (size - 1):
-            raise TestError(f"'{c}' in '{core}' is not a cache: use +i and a power of two of at least 32 bytes, as in work+i2k")
+            raise TestError(f"'{c}' in '{core}' is not a cache: use +i or +d and a power of two of at least 32 bytes, as in work+i1k+d1k")
         sizes[m[1]] = size
     return name, sizes
 
@@ -239,7 +239,7 @@ def build_core(core, args):
     if not (d / "mrv32_core.sv").is_file():
         raise TestError(f"no core '{core}'")
     pkg, top = d / "mrv32_pkg.sv", d / "mrv32_core.sv"
-    middle = sorted(p for p in d.glob("mrv32_*.sv") if p not in (pkg, top) and p.name != "mrv32_icache.sv")
+    middle = sorted(p for p in d.glob("mrv32_*.sv") if p not in (pkg, top) and p.name != "mrv32_cache.sv")
     srcs = [pkg, *middle, top, RTL / ("mem_slow.sv" if args.slow_memory else "mem_random.sv" if args.random_memory else "mem_dual_port.sv"), RTL / "peripherals.sv", SIM / "mrv_tb.sv"]
     version = subprocess.run(["iverilog", "-V"], capture_output=True, text=True).stdout.split("\n")[0] \
         if shutil.which("iverilog") else ""
@@ -259,9 +259,9 @@ def build_core(core, args):
         raise TestError(f"{core_name} cannot work with a cache (v1.6 and later can)")
     if "trap_vector" in source:
         defines.append("-DHAS_TRAPS")
-    if "i" in caches:
-        srcs.insert(1, d / "mrv32_icache.sv")
-        defines.append(f"-DICACHE_BYTES={caches['i']}")
+    if caches:
+        srcs.insert(1, d / "mrv32_cache.sv")
+        defines += [f"-D{kind.upper()}CACHE_BYTES={size}" for kind, size in caches.items()]
     if params:
         defines.append(f"-DCORE_PARAMS={params}")
     if args.slow_memory:
@@ -449,12 +449,12 @@ def run_reference(kind, ref, d, max_instrs, has_m, expect):
 
 
 def make_stats(values, profile):
-    cycles, instret, load, store, use, div, imiss = map(int, values)
+    cycles, instret, load, store, use, div, imiss, dmiss = map(int, values)
     stats = {"cycles": cycles, "instret": instret, "cpi": round(cycles / max(instret, 1), 3)}
     if profile:
         stats["lost"] = {"load": load, "store": store, "load_use": use, "divide": div,
                          "refetch": cycles - instret - load - store - use - div}
-        stats["imiss"] = imiss
+        stats["imiss"], stats["dmiss"] = imiss, dmiss
     return stats
 
 
@@ -518,13 +518,13 @@ def run_one(test, core, refs, args, git):
             plus.append("+VCD=wave.vcd")
         r = sh(["vvp", "-n", core["path"], *plus], cwd=d)
         (d / "rtl.out").write_text(r.stdout + r.stderr)
-        if m := re.search(r"MRV_STATS cycles=(\d+) instret=(\d+) load=(\d+) store=(\d+) load_use=(\d+) div=(\d+) imiss=(\d+)", r.stdout):
+        if m := re.search(r"MRV_STATS cycles=(\d+) instret=(\d+) load=(\d+) store=(\d+) load_use=(\d+) div=(\d+) imiss=(\d+) dmiss=(\d+)", r.stdout):
             stats = make_stats(m.groups(), core["profile"])
             regions = re.findall(r"MRV_REGION id=(\d+) cycles=(\d+) instret=(\d+) load=(\d+) store=(\d+) "
-                                 r"load_use=(\d+) div=(\d+) imiss=(\d+)", r.stdout)
+                                 r"load_use=(\d+) div=(\d+) imiss=(\d+) dmiss=(\d+)", r.stdout)
             if regions:  # report the timed part only; keep the whole program as "total"
                 total = stats
-                stats = make_stats([sum(int(g[i]) for g in regions) for i in range(1, 8)], core["profile"])
+                stats = make_stats([sum(int(g[i]) for g in regions) for i in range(1, 9)], core["profile"])
                 stats["total"] = total
                 stats["regions"] = [{"id": int(g[0]), **make_stats(g[1:], core["profile"])} for g in regions]
             stats["mix"] = instruction_mix(d / "rtl.log", d / "prog.hex", bool(regions))
@@ -613,9 +613,11 @@ def simulate(test, core, args):
           f" | {time.monotonic() - start:.1f} s")
     if args.pipeline is not None:
         first, _, count = args.pipeline.partition(":")
-        text, total = pipeline.convert(d / "pipeline.log", test["elf"], d / "pipeline.kanata",
-                                       int(first) if first else None, int(count or 40))
-        print(f"\n{text}\n\n{total:,} instructions fetched. All of them, for the Konata viewer: {rel(d / 'pipeline.kanata')}")
+        text, total = pipeline.convert(d / "pipeline.log", test["elf"], d / "pipeline.kanata", d / "pipeline.svg", d / "pipeline.html",
+                                       f"{test['name']} on {core['name']}", int(first) if first else None, int(count or 40))
+        print(f"\n{text}\n\nThis part as a picture, for a browser: {rel(d / 'pipeline.svg')}\n"
+              f"All {total:,} fetched instructions, to slide through in a browser: {rel(d / 'pipeline.html')}\n"
+              f"  or in the Konata viewer: {rel(d / 'pipeline.kanata')}")
     return 0 if code is not None or end == "loop" else 1  # the exit code is for the user to judge
 
 
@@ -708,10 +710,12 @@ def metric_tables(by_test, cores, profile):
               ["", "core", "cycles", "working", "load", "store", "late use", "divide", "fetch", "per load", "per jump"], rows)
 
 
-    rows = [[t, c, r["imiss"], f"{1000 * r['imiss'] / max(r['instret'], 1):.1f}"]
+    rows = [[t, c, r["imiss"], f"{1000 * r['imiss'] / max(r['instret'], 1):.1f}",
+             *([r["dmiss"], percent(r["dmiss"], r["mix"]["loads"])] if "+d" in c else ["-", "-"])]
             for t, row in shown.items() for c in cores if "+" in c and "imiss" in (r := row.get(c, {}))]
     if rows:
-        table("Instruction cache misses, and misses per 1000 instructions", ["", "core", "misses", "per 1000"], rows)
+        table("Cache misses: for instructions, also per 1000 instructions, and for loads, also in % of all loads",
+              ["", "core", "instr", "per 1000", "load", "of loads"], rows)
 
 
 def write_csv(path, results):

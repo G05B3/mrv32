@@ -9,8 +9,8 @@
 //   - Instructions and data share one memory, which serves one request at a time.
 //     Data goes first
 //   - Every request, read or write, keeps it busy for LATENCY cycles
-//   - With A_WORDS > 1, an instruction request reads that many words in a row (a cache
-//     line). The others follow the first one cycle apart
+//   - With A_WORDS or B_WORDS > 1, a read on that port returns that many words in a row
+//     (a cache line). The others follow the first one cycle apart. Writes are single words
 //
 // Notes:
 //   Requests that must wait are queued here. For data there is room for B_QUEUE of them, and
@@ -23,6 +23,7 @@ import mrv32_pkg::*;
 module slow_mem #(
     parameter integer LATENCY = 10,
     parameter integer A_WORDS = 1,
+    parameter integer B_WORDS = 1,
     parameter integer B_QUEUE = 4,
     parameter int MEM_BYTES = 1024*1024,
     parameter int ADDR_WIDTH = $clog2(MEM_BYTES)
@@ -68,7 +69,8 @@ module slow_mem #(
 
             if (!busy && b_queue.size() > 0) begin
                 {addr, wdata, wstrb} = b_queue.pop_front();
-                busy = 1'b1; is_data = 1'b1; left = LATENCY; words = 0;
+                busy = 1'b1; is_data = 1'b1; left = LATENCY;
+                words = (wstrb == 4'b0000) ? B_WORDS - 1 : 0;
             end else if (!busy && a_queue.size() > 0) begin
                 addr = a_queue.pop_front();
                 wstrb = 4'b0000;
