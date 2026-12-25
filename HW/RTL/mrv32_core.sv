@@ -430,12 +430,13 @@ endgenerate
 
 /** Multiplier (EX, MEM) and divider (MEM) **/
 logic [31:0] mul_result, div_result;
-logic div_request, div_done;
+logic mul_active, div_request, div_done;
+assign mul_active  = (md_op_ex == MD_MUL);
 assign div_request = instr_valid_mem & (md_op_mem == MD_DIV);
 
 generate
 if (RV32M) begin : gen_m
-    mrv32_mul mul(.clk(clk), .advance(!stall), .funct3(instr_ex[14:12]), .op1(rs1_fwd), .op2(rs2_fwd), .result(mul_result));
+    mrv32_mul mul(.clk(clk), .active(mul_active), .funct3(instr_ex[14:12]), .op1(rs1_fwd), .op2(rs2_fwd), .result(mul_result));
     mrv32_div div(.clk(clk), .rst_n(rst_n), .request(div_request), .funct3(instr_mem[14:12]),
                   .dividend(alu_result_mem), .divisor(rs2_mem), .done(div_done), .result(div_result));
 end else begin : gen_no_m

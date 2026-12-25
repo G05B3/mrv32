@@ -229,7 +229,13 @@ def build_core(core, latency):
     if not out.exists():
         out.parent.mkdir(parents=True, exist_ok=True)
         tmp = out.with_suffix(f".{os.getpid()}")
-        sh(["iverilog", "-g2012", "-s", "mrv_tb", f"-Pmrv_tb.RD_LATENCY={latency}", *defines, "-o", tmp, *srcs])
+        r = sh(["iverilog", "-g2012", "-Wimplicit", "-s", "mrv_tb", f"-Pmrv_tb.RD_LATENCY={latency}", *defines, "-o", tmp, *srcs])
+        # An undeclared name in a port connection (even a package constant) becomes an unconnected wire
+        # (v1.0 and v1.1 have some; the frozen cores stay as they are)
+        implicit = [line for line in r.stderr.splitlines() if "implicit" in line]
+        if implicit and not d.name.startswith("core_v"):
+            tmp.unlink()
+            raise TestError("undeclared names in the RTL:\n  " + "\n  ".join(implicit))
         tmp.rename(out)
     label = core if d.is_relative_to(RTL) else d.name
     return {"path": out, "hash": key, "name": label, "iverilog": version, "profile": bool(defines),
