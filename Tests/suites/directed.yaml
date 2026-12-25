@@ -135,6 +135,63 @@ tests:
 
   # Unsupported instructions must stop the core. The frozen snapshots have known bugs here.
   # ebreak is a real instruction from v1.2 on (tested in the csr suite)
+  # Pseudo-random loads and stores to 128 words that are 1 KiB apart in groups of 8, so that they
+  # compete for the same few cache lines (caches up to 4 KiB). Load, store and load back to back
+  - name: cache_conflicts
+    expect: loop
+    asm: |
+      li    x10, 0x18000
+      li    x5, 0x2545F491
+      li    x9, 400
+      li    x15, 0
+      next:
+      slli  x6, x5, 13
+      xor   x5, x5, x6
+      srli  x6, x5, 17
+      xor   x5, x5, x6
+      slli  x6, x5, 5
+      xor   x5, x5, x6
+      srli  x11, x5, 0
+      andi  x6, x11, 7
+      slli  x6, x6, 10
+      srli  x11, x11, 3
+      andi  x11, x11, 15
+      slli  x11, x11, 2
+      add   x11, x11, x6
+      add   x11, x11, x10
+      srli  x12, x5, 8
+      andi  x6, x12, 7
+      slli  x6, x6, 10
+      srli  x12, x12, 3
+      andi  x12, x12, 15
+      slli  x12, x12, 2
+      add   x12, x12, x6
+      add   x12, x12, x10
+      srli  x13, x5, 16
+      andi  x6, x13, 7
+      slli  x6, x6, 10
+      srli  x13, x13, 3
+      andi  x13, x13, 15
+      slli  x13, x13, 2
+      add   x13, x13, x6
+      add   x13, x13, x10
+      lw    x1, 0(x11)
+      sw    x5, 0(x12)
+      lw    x2, 0(x13)
+      lw    x3, 0(x12)
+      sb    x9, 1(x13)
+      lw    x4, 0(x13)
+      sh    x5, 2(x11)
+      lbu   x7, 3(x11)
+      add   x15, x15, x1
+      xor   x15, x15, x2
+      add   x15, x15, x3
+      xor   x15, x15, x4
+      add   x15, x15, x7
+      addi  x9, x9, -1
+      bnez  x9, next
+      j     .
+
   # Two loads in a row and the first result used 1 to 5 instructions later, as either operand or
   # as store data. With --random-memory the second load is often much later than the first
   - name: load_distances

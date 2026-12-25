@@ -93,7 +93,7 @@ module mrv_tb #(
   logic [31:0]           ma_rdata;
 `ifdef ICACHE_BYTES
   localparam integer A_WORDS = LINE_BYTES / 4;
-  mrv32_cache #(.BYTES(`ICACHE_BYTES), .LINE_BYTES(LINE_BYTES)) icache (
+  mrv32_cache #(.BYTES(`ICACHE_BYTES), .WAYS(`ICACHE_WAYS), .LINE_BYTES(LINE_BYTES)) icache (
     .clk(clk), .rst_n(rst_n),
     .valid(a_valid), .ready(a_ready), .addr(a_addr), .wdata(32'd0), .wstrb(4'd0), .rvalid(a_rvalid), .rdata(a_rdata),
     .m_valid(ma_valid), .m_ready(mem_a_ready), .m_addr(ma_addr), .m_wdata(), .m_wstrb(), .m_rvalid(ma_rvalid), .m_rdata(ma_rdata)
@@ -116,7 +116,7 @@ module mrv_tb #(
   logic [3:0]            mb_wstrb;
 `ifdef DCACHE_BYTES
   localparam integer B_WORDS = LINE_BYTES / 4;
-  mrv32_cache #(.BYTES(`DCACHE_BYTES), .LINE_BYTES(LINE_BYTES)) dcache (
+  mrv32_cache #(.BYTES(`DCACHE_BYTES), .WAYS(`DCACHE_WAYS), .LINE_BYTES(LINE_BYTES)) dcache (
     .clk(clk), .rst_n(rst_n),
     .valid(b_valid), .ready(b_ready), .addr(b_addr), .wdata(b_wdata), .wstrb(b_wstrb), .rvalid(b_rvalid), .rdata(b_rdata),
     .m_valid(mb_valid), .m_ready(mem_b_ready), .m_addr(mb_addr), .m_wdata(mb_wdata), .m_wstrb(mb_wstrb),
@@ -229,7 +229,7 @@ module mrv_tb #(
 
 `ifdef HAS_READY  // v1.6 and later
   // ---------------- Pipeline trace ----------------
-  // <cycle>|<region>|<address requested>|<PC in ID, EX, MEM, ..., WB>|<signals that decide what moves>
+  // <cycle>|<region>|<address requested>|<PC in ID, EX, MEM, ..., WB>|<signals that decide what moves, data request, misses>
   string  pipe_path;
   integer pipe_fd = 0;
   initial if ($value$plusargs("PIPE=%s", pipe_path)) pipe_fd = $fopen(pipe_path, "w");
@@ -249,8 +249,9 @@ module mrv_tb #(
     for (int k = 1; k <= core.LOAD_STAGES; k++)
       pipe_cell(core.mw_valid[k], core.mw_pc[k]);
     pipe_cell(core.instr_valid_wb, core.pc_wb);
-    $fwrite(pipe_fd, "|%b%b%b%b%b%b%b\n", core.stall, core.load_stall, core.load_wait, core.redirect,
-            core.redirect || core.predict, core.fetch.deliver, core.trap);
+    $fwrite(pipe_fd, "|%b%b%b%b%b%b%b%b%b%b\n", core.stall, core.load_stall, core.load_wait, core.redirect,
+            core.redirect || core.predict, core.fetch.deliver, core.trap,
+            b_valid && b_ready, icache_miss, dcache_miss);
   end
 `endif
 

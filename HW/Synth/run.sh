@@ -3,6 +3,7 @@
 #   CORE    v1.0, v1.1, ... or work (the working copy). From v1.6 on, _zicsr and _m add
 #           extensions (v1.6_m, work_zicsr_m). Before, a final b (v1.31b) means without
 #           Zicsr and a final i (v1.5i) without M
+#           cache_2k2w is a cache of the working copy on its own: 2 KB, 2 ways
 #   TARGET  a target of the flow: synth, floorplan, place, cts, route, finish
 # Results go to build/flow/<core>-<period>ns/.
 set -eu
@@ -14,13 +15,20 @@ base=${core%%_*} params=
 case $core in *b) base=${core%b} params="ZICSR 0" ;; *i) base=${core%i} params="RV32M 0" ;; esac
 case ${core}_ in *_zicsr_*) params="ZICSR 1" ;; esac
 case ${core}_ in *_m_*) params="$params RV32M 1" ;; esac
-dir=HW/RTL
+dir=HW/RTL config=config.mk sram=
+case $core in cache_*)
+    size=${core#cache_} ways=${core%w}
+    ways=${ways##*k} size=${size%%k*} base=work config=cache.mk
+    params="BYTES $((size * 1024)) WAYS $ways"
+    sram=sky130_sram_1rw1r_64x256_8
+    [ "$ways" != 4 ] || sram=sky130_sram_1rw1r_128x256_8 ;;
+esac
 [ "$base" = work ] || dir=HW/RTL/core_$base
 [ -f "$root/$dir/mrv32_core.sv" ] || { echo "error: no core '$core'" >&2; exit 1; }
 out=build/flow/$core-${period}ns
 mkdir -p "$root/$out"
 
 exec "${CONTAINER:-podman}" run --rm -v "$root:/mrv32" -w /OpenROAD-flow-scripts/flow \
-    -e CORE="$core" -e CORE_DIR="/mrv32/$dir" -e CLK_PERIOD="$period" -e CORE_PARAMS="$params" -e WORK_HOME="/mrv32/$out" \
+    -e CORE="$core" -e CORE_DIR="/mrv32/$dir" -e CLK_PERIOD="$period" -e CORE_PARAMS="$params" -e SRAM="$sram" -e WORK_HOME="/mrv32/$out" \
     -e NUM_CORES="${JOBS:-2}" "$image" \
-    bash -c 'source ../env.sh && make DESIGN_CONFIG=/mrv32/HW/Synth/config.mk "$@"' _ $target
+    bash -c 'source ../env.sh && make DESIGN_CONFIG=/mrv32/HW/Synth/'$config' "$@"' _ $target

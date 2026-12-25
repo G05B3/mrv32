@@ -207,15 +207,17 @@ VARIANTS = {"v1.31b": ("v1.31", ".ZICSR(0)"), "v1.4b": ("v1.4", ".ZICSR(0)"),
 
 
 def cache_config(core):
-    """Splits work+i1k+d1k (instruction and data cache) into the core name and its cache sizes in bytes."""
+    """Splits work+i2k+d2k4w (instruction and data cache) into the core name and {kind: (bytes, ways)}. 2 ways if not given."""
     name, *caches = core.split("+")
     sizes = {}
     for c in caches:
-        m = re.fullmatch(r"([id])(\d+)(k?)", c)
+        m = re.fullmatch(r"([id])(\d+)(k?)(?:([124])w)?", c)
         size = int(m[2]) * (1024 if m[3] else 1) if m else 0
-        if size < 32 or size & (size - 1):
-            raise TestError(f"'{c}' in '{core}' is not a cache: use +i or +d and a power of two of at least 32 bytes, as in work+i1k+d1k")
-        sizes[m[1]] = size
+        ways = int(m[4] or 2) if m else 1
+        if size < 32 * ways or size & (size - 1):
+            raise TestError(f"'{c}' in '{core}' is not a cache: use +i or +d, a power of two of at least 32 bytes per way, "
+                            "and 1w, 2w or 4w for the ways (2 if left out), as in work+i2k+d2k4w")
+        sizes[m[1]] = size, ways
     return name, sizes
 
 
@@ -239,7 +241,7 @@ def build_core(core, args):
     if not (d / "mrv32_core.sv").is_file():
         raise TestError(f"no core '{core}'")
     pkg, top = d / "mrv32_pkg.sv", d / "mrv32_core.sv"
-    middle = sorted(p for p in d.glob("mrv32_*.sv") if p not in (pkg, top) and p.name != "mrv32_cache.sv")
+    middle = sorted(p for p in d.glob("mrv32_*.sv") if p not in (pkg, top) and not p.name.startswith("mrv32_cache"))
     srcs = [pkg, *middle, top, RTL / ("mem_slow.sv" if args.slow_memory else "mem_random.sv" if args.random_memory else "mem_dual_port.sv"), RTL / "peripherals.sv", SIM / "mrv_tb.sv"]
     version = subprocess.run(["iverilog", "-V"], capture_output=True, text=True).stdout.split("\n")[0] \
         if shutil.which("iverilog") else ""
@@ -260,8 +262,8 @@ def build_core(core, args):
     if "trap_vector" in source:
         defines.append("-DHAS_TRAPS")
     if caches:
-        srcs.insert(1, d / "mrv32_cache.sv")
-        defines += [f"-D{kind.upper()}CACHE_BYTES={size}" for kind, size in caches.items()]
+        srcs[1:1] = [d / "mrv32_cache_ram.sv", d / "mrv32_cache.sv"]
+        defines += [f"-D{kind.upper()}CACHE_{what}={n}" for kind, cache in caches.items() for what, n in zip(("BYTES", "WAYS"), cache)]
     if params:
         defines.append(f"-DCORE_PARAMS={params}")
     if args.slow_memory:
