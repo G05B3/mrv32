@@ -143,8 +143,8 @@ module mrv_tb #(
       done = 1;
       $fdisplay(log_fd, "END %s", reason);
       $fclose(log_fd);
-      $display("\nMRV_STATS cycles=%0d instret=%0d load=%0d store=%0d load_use=%0d", cycles, retired,
-               load_stalls, store_stalls, use_stalls);
+      $display("\nMRV_STATS cycles=%0d instret=%0d load=%0d store=%0d load_use=%0d end=%s", cycles, retired,
+               load_stalls, store_stalls, use_stalls, reason);
       $finish;
     end
   endtask

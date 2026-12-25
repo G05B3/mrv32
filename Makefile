@@ -5,7 +5,8 @@
 #   make test CORES="v1.0 work"        compare core versions
 #   make run PROG=dotprod              run one program (name or path)
 #   make run PROG=x.c REF=spike        ... compared with Spike instead of the ISS (CSRs, traps)
-#   make wave PROG=dotprod             ... and open GTKWave
+#   make sim PROG=x.c                  just run a program on the RTL and show what it prints
+#   make wave PROG=dotprod             run one program and open GTKWave
 #   make suites                        list the suites
 #   make spike                         build Spike, the reference for CSR tests (once, some minutes)
 #   make synth CORES=v1.3 PERIOD=5.0  synthesise and place (clock and area estimate); needs podman
@@ -32,7 +33,7 @@ SPIKE_JOBS ?= 3
 # What a suite needs before it can run
 NEEDS := $(if $(filter all rv32ui rv32mi,$(SUITE)),riscv-tests) $(if $(SPIKE),,$(if $(filter all csr rv32mi,$(SUITE))$(filter spike,$(REF)),spike))
 
-.PHONY: help test run wave suites riscv-tests spike synth pnr gatesim timing clean
+.PHONY: help test run sim wave suites riscv-tests spike synth pnr gatesim timing clean
 
 help:
 	@sed -n 's/^#   //p' Makefile
@@ -43,6 +44,10 @@ test: $(NEEDS)
 run: $(if $(SPIKE),,$(filter spike,$(REF)))
 	$(if $(PROG),,$(error usage: make run PROG=<name or path>))
 	$(RUN) $(PROG) $(CORE_FLAGS) $(ARGS)
+
+sim:
+	$(if $(PROG),,$(error usage: make sim PROG=<name or path>))
+	@$(RUN) $(PROG) $(CORE_FLAGS) --sim $(ARGS)
 
 wave: $(if $(SPIKE),,$(filter spike,$(REF)))
 	$(if $(PROG),,$(error usage: make wave PROG=<name or path>))

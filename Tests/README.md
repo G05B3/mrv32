@@ -19,6 +19,21 @@ python3 Tests/mrvtest.py --help  # more options (-k filter, -n limit, --vcd, ...
 
 It exits with 1 if anything fails.
 
+### Just running a program
+
+`make sim` runs a program on the RTL and shows what it prints, live. Nothing is compared, there is no
+instruction limit (Ctrl-C stops it), and CSRs work without Spike:
+
+```bash
+make sim PROG=my_program.c                  # any path, or the name of a program
+make sim PROG=quicksort CORES="v1.0 work"   # on several cores, one after the other
+make sim PROG=my_program.c ARGS=--wave      # ... and open GTKWave
+```
+
+Programs print with `mrv_printf` (`#include "mrv32_printf.h"`), which writes to the UART address. The last line
+shows the exit code (what `main` returns), instructions and cycles. Simulation is slow, roughly 10,000 cycles per
+second. `make run` also shows the output, next to the comparison with the reference.
+
 Two options for performance work (pass them with `ARGS="..."` when using make):
 
 - `--profile` shows the instruction mix and where the cycles go for every program (see Benchmarks).

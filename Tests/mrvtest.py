@@ -8,6 +8,7 @@ instruction. The reference is the MRV32 ISS, or Spike for programs that use CSRs
   Tests/mrvtest.py dotprod                   run one program, by name or by path
   Tests/mrvtest.py dotprod --wave            ... and open the waveform
   Tests/mrvtest.py prog.c --ref spike        compare with Spike (needed for CSRs and traps)
+  Tests/mrvtest.py prog.c --sim              just run it on the RTL and show what it prints
   Tests/mrvtest.py --list                    list suites
 
 Cores (-c): "work" is HW/RTL, "v1.0" is HW/RTL/core_v1.0; a directory path also works.
@@ -16,7 +17,7 @@ can change the result: program image, RTL, testbench, reference and run settings
 Exits with 1 if anything fails. See Tests/README.md for the suite format.
 """
 import argparse, concurrent.futures as cf, csv, datetime, glob, hashlib, json, math, os, re
-import shutil, subprocess, sys, threading
+import shutil, subprocess, sys, threading, time
 from pathlib import Path
 
 import yaml
@@ -474,6 +475,67 @@ def run_one(test, core, refs, args, git):
     return result
 
 
+def console_lines(lines):
+    """What the program printed: drops the testbench's own messages, and the newline before each."""
+    blank = None
+    for line in lines:
+        if line.startswith(("MRV_STATS ", "MRV_REGION ", "[TOHOST] ")) or "$finish called at" in line:
+            blank = None
+            continue
+        if blank is not None:
+            yield blank
+        blank = line if line == "\n" else None
+        if blank is None:
+            yield line
+    if blank is not None:
+        yield blank
+
+
+ENDINGS = {"loop": "ended in an endless loop", "illegal": "STOPPED: illegal instruction",
+           "limit": "STOPPED: instruction limit reached", "timeout": "STOPPED: cycle limit reached",
+           "hang": "STOPPED: the core hangs"}
+
+
+def simulate(test, core, args):
+    """Run one program on the RTL alone, showing its output as it appears."""
+    d = BUILD / "sim" / f"{test['name']}-{core['name']}"
+    d.mkdir(parents=True, exist_ok=True)
+    cmd = ["vvp", "-n", core["path"], f"+PROG={test['hex']}", "+LOG=/dev/null",
+           f"+MAX_INSTRS={args.max_instrs or 2**31 - 1}", f"+MAX_CYCLES={2**31 - 1}"]
+    if args.vcd:
+        cmd.append("+VCD=wave.vcd")
+    if shutil.which("stdbuf"):
+        cmd = ["stdbuf", "-oL", *cmd]  # line by line, instead of all at the end
+    stats = []
+
+    def lines(stream):
+        for line in stream:
+            if line.startswith("MRV_STATS "):
+                stats.append(line)
+            yield line
+
+    start = time.monotonic()
+    p = subprocess.Popen([str(c) for c in cmd], cwd=d, stdout=subprocess.PIPE, text=True, errors="replace")
+    try:
+        for line in console_lines(lines(p.stdout)):
+            print(line, end="", flush=True)
+    except KeyboardInterrupt:
+        p.kill()
+        print("\ninterrupted")
+        return 1
+    finally:
+        p.wait()
+    m = re.search(r"cycles=(\d+) instret=(\d+) .*end=(.*)", stats[0]) if stats else None
+    if not m:
+        raise TestError("the simulation stopped early")
+    cycles, instrs, end = int(m[1]), int(m[2]), m[3]
+    code = int(end.split()[1]) if end.startswith("tohost") else None
+    how = ENDINGS.get(end, end) if code is None else f"exit code {code}"
+    print(f"--- {core['name']}: {how} | {instrs:,} instructions, {cycles:,} cycles, CPI {cycles / max(instrs, 1):.2f}"
+          f" | {time.monotonic() - start:.1f} s")
+    return 0 if code is not None or end == "loop" else 1  # the exit code is for the user to judge
+
+
 def provenance():
     def git(*a):
         r = subprocess.run(["git", "-C", ROOT, *a], capture_output=True, text=True)
@@ -610,6 +672,8 @@ def main():
     ap.add_argument("--ref", choices=("iss", "spike"),
                     help="reference simulator (default: from the suite, or 'iss'). Self-checking tests and "
                          "tests that must end in 'illegal' keep their own")
+    ap.add_argument("--sim", action="store_true", help="only run one program on the RTL and show what it prints: "
+                    "no reference, no comparison, no instruction limit (unless -n)")
     ap.add_argument("-k", "--filter", help="only run tests whose name contains this text")
     ap.add_argument("-n", "--max-instrs", type=int, help="override the instruction limit")
     ap.add_argument("-j", "--jobs", type=int, default=max(1, (os.cpu_count() or 2) - 1))
@@ -648,6 +712,20 @@ def main():
         raise TestError("--wave needs exactly one test and one core")
     args.vcd = args.vcd or args.wave
 
+    if args.sim:
+        if len(tests) != 1:
+            raise TestError("--sim needs exactly one program")
+        built = [build_core(c, args.mem_latency) for c in cores]
+        test = compile_program({**tests[0], "reference": "none"})
+        status = max([simulate(test, c, args) for c in built])
+        wave = BUILD / "sim" / f"{test['name']}-{built[0]['name']}" / "wave.vcd"
+        if args.vcd:
+            print(f"waveform: {rel(wave)}")
+        if args.wave:
+            subprocess.Popen(["gtkwave", str(wave)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                             start_new_session=True)
+        return status
+
     if args.ref:
         tests = [t if t["reference"] == "none" or t["expect"] == "illegal" else {**t, "reference": args.ref}
                  for t in tests]
@@ -664,6 +742,11 @@ def main():
                                 [(t, c) for t in tests for c in built if c["name"] not in t["skip"] and (not t["only"] or c["name"] in t["only"])]))
     if not results:
         raise TestError("every selected test is skipped on this core")
+    if len(tests) == 1 and (out := ROOT / results[0]["dir"] / "rtl.out").is_file():
+        with open(out, errors="replace") as f:
+            text = "".join(console_lines(f))
+        if text:
+            print(f"Output of {tests[0]['name']} on {results[0]['core']}:\n{text.rstrip()}")
     report(results, names, "+".join(args.targets), args.verbose, args.profile)
 
     if args.vcd:
