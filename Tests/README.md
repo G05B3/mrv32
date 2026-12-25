@@ -34,14 +34,50 @@ Programs print with `mrv_printf` (`#include "mrv32_printf.h"`), which writes to 
 shows the exit code (what `main` returns), instructions and cycles. Simulation is slow, roughly 10,000 cycles per
 second. `make run` also shows the output, next to the comparison with the reference.
 
-C programs are compiled with the M extension for cores that have it (v1.5 on), and then compared with
+### Core names
+
+`v1.6` or `work` is RV32I, and `_zicsr` and `_m` add extensions (`v1.6_zicsr_m`). v1.31 to v1.5 use the older names: a
+final `b` is without Zicsr, a final `i` without M. `+i2k` and `+d2k` put an instruction and a data cache in front of the
+memory (v1.6 on, with `--slow-memory` or `--random-memory`): any power of two from 32 bytes per way on, with 1, 2 or 4
+ways, 2 if not given (`+d512`, `+i1k1w`, `+d4k4w`).
+
+```bash
+make test SUITE=benchmarks CORES="work work+i2k work+i2k+d2k" ARGS=--slow-memory
+```
+
+C programs are compiled with the M extension for cores that have it (v1.5, v1.6_m), and then compared with
 Spike instead of the ISS. `--ref iss` or `--no-m` compiles them without it. So cores with and without M run different
 code in a comparison, which is the point: it shows what M brings.
 
-Two options for performance work (pass them with `ARGS="..."` when using make):
+### Pipeline diagrams
+
+`make pipeline PROG=vadd` runs a program and shows how its instructions move through the pipeline (v1.6 and later):
+
+```
+00000350  lw x15,0(x11)                    F..DXM12W
+00000354  lw x14,0(x12)                     F..DXM12W
+00000360  add x15,x15,x14                      F..D.XM12W     waits one cycle for x14
+```
+
+It starts at the timed part of a benchmark, or at the beginning. `AT=100:40` shows 40 instructions from number 100 on, counting
+fetched ones. In `build/sim/<program>-<core>/` it also saves:
+
+- `pipeline.html`: the whole run, to scroll, zoom and jump through in a browser. The strip on top shows where the run is slow
+- `pipeline.svg`: the part shown in the terminal, as a picture
+- `pipeline.kanata`: the whole run for the [Konata](https://github.com/shioyadan/Konata) viewer
+
+With caches (`CORES=work+i2k+d2k ARGS=--slow-memory`), an instruction that waits because of its own cache miss has `!` instead of
+`.` in the text and a red line in the page and the picture. The page counts the misses and has a button to go to the next one.
+The instructions after it wait too, but are not marked. The converter (`Tests/pipeline.py`) checks every cycle against the core and stops if they disagree.
+
+Options for performance work and for other memories (pass them with `ARGS="..."` when using make):
 
 - `--profile` shows the instruction mix and where the cycles go for every program (see Benchmarks).
 - `--mem-latency N` changes the memory read latency (default 2). Results must stay correct for any N.
+- `--slow-memory [N]` replaces the ideal memory with one that behaves like a separate chip (`HW/RTL/mem_slow.sv`): instructions
+  and data share it, and it serves one request at a time, each taking N cycles (default 10). Simulations take about ten times longer.
+- `--random-memory [N]` answers each request after a random time of 2 to N cycles (default 8, `HW/RTL/mem_random.sv`). Not for
+  measurements: it finds bugs that fixed timing hides. `make memtest` runs the directed and random tests on all of these memories.
 
 A suite picks its reference (`reference:`), and `--ref spike` / `REF=spike` overrides it:
 
@@ -62,7 +98,8 @@ defaults:                    # apply to every test in this file
   max_instrs: 20000
   expect: tohost 0           # how the program must end
   reference: iss             # or spike, or none for self-checking tests (needs expect)
-  skip: [v1.0]               # cores that lack the feature (or `only:` to list the ones that run it)
+  needs: [zicsr]             # only for cores with these extensions (zicsr, m); `lacks:` is the opposite
+  skip: [v1.0]               # cores that cannot run it (or `only:` to list the ones that can)
 tests:
   - source: SW/Programs/MRVBench/*.c   # path or glob, from the repo root
     exclude: [vadd]
@@ -70,6 +107,7 @@ tests:
     name: vadd_O2            # needed when one program appears twice
     cflags: -O2
     suffix: _x               # added to every name, when a glob is used twice
+    fast_memory: true        # counts exact cycles, so leave it out with --slow-memory and --random-memory
   - name: small_test         # inline assembly
     asm: |
       li x1, 5
@@ -82,7 +120,7 @@ tests:
 `expect` is one of `tohost <code>`, `loop` (the same PC retired twice in a row), `illegal`, or
 `limit` (reached `max_instrs`). Without it, any ending except `limit` is accepted, as long as both
 sides agree. `illegal` only applies to `iss` tests: with the other references the core takes its trap.
-Cores without Zicsr (a final `b`, like `v1.5b` or `workb`) have no traps, so there it also works with `reference: none`.
+Cores without Zicsr (like `v1.6` or `v1.5b`) have no traps, so there it also works with `reference: none`.
 A test marked `xfail` that starts passing is reported as `XPASS` and counts as a failure.
 
 ## Benchmarks
@@ -107,7 +145,7 @@ Every run prints instructions, cycles and CPI. For programs with marked regions 
 - **Instruction mix**: loads, stores, branches, jumps, and how many of the branches are taken. It depends
   on the program, not on the core.
 - **Where the cycles go**: working (one cycle per instruction), load and store stalls, waiting for a late result,
-  divisions, refetching. Also the average cycles lost per load and per taken branch or jump. v1.1 and later.
+  divisions, waiting for instructions. Also the average cycles lost per load and per taken branch or jump. v1.1 and later.
 
 `ARGS=--profile` shows the last two for every program, not only those with marked regions.
 

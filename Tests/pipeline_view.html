@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Pipeline</title>
+<!-- Template for Tests/pipeline.py, which puts the data of one run where it says DATA.
+     Only the visible rows and cycles are drawn, so the length of the run does not matter. -->
+<style>
+  :root { color-scheme: light dark; --bg: #ffffff; --ink: #191919; --soft: #666666; --line: #e6e6e6; --bar: #257de0; --miss: #d00000; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #191919; --ink: #efefef; --soft: #9c9c9c; --line: #333333; --bar: #338ced; --miss: #ff5050; } }
+  body { margin: 0; height: 100vh; display: flex; flex-direction: column; background: var(--bg); color: var(--ink);
+         font: 13px system-ui, sans-serif; overflow: hidden; }
+  header { padding: 10px 12px 6px; display: flex; flex-wrap: wrap; gap: 6px 18px; align-items: center; }
+  h1 { font-size: 15px; margin: 0; }
+  .soft { color: var(--soft); }
+  .key { display: inline-flex; align-items: center; gap: 5px; color: var(--soft); }
+  .key i { width: 12px; height: 12px; border-radius: 2px; }
+  input[type=number] { width: 7em; }
+  canvas { display: block; width: 100%; }
+  #overview { height: 44px; cursor: pointer; }
+  #main { flex: 1; min-height: 0; cursor: grab; outline-offset: -2px; }
+  #tip { position: fixed; display: none; pointer-events: none; background: var(--bg); color: var(--ink); border: 1px solid var(--soft);
+         border-radius: 4px; padding: 5px 8px; white-space: pre; }
+</style>
+<header>
+  <h1 id="title"></h1><span id="summary" class="soft"></span><span id="legend" style="display:contents"></span>
+</header>
+<header>
+  <label>Instruction <input type="number" id="row" min="0"></label>
+  <label>Cycle <input type="number" id="cycle" min="0"></label>
+  <button id="out" aria-label="Zoom out">−</button><button id="in" aria-label="Zoom in">+</button>
+  <button id="region">Timed part</button>
+  <button id="miss" title="Key: M">Next cache miss</button>
+  <label><input type="checkbox" id="follow" checked> Follow the instructions</label>
+  <span class="soft">Scroll or drag to move, Shift+scroll sideways, Ctrl+scroll to zoom, arrow and page keys</span>
+</header>
+<canvas id="overview" aria-label="Instructions completed per cycle over the whole run. Click to go there"></canvas>
+<canvas id="main" tabindex="0" aria-label="Pipeline diagram"></canvas>
+<div id="tip"></div>
+<script>
+const DATA = /*DATA*/null;
+// rows: [pc, first cycle, marks, stage, cycles, stage, cycles, ...]; marks: 1 thrown away, 2 fetch miss, 4 load miss
+const {title, stages, text, rows, first} = DATA;
+const $ = id => document.getElementById(id), css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const dark = matchMedia("(prefers-color-scheme: dark)");
+const LEFT = 300, TOP = 22;
+const ends = rows.map(r => { let c = r[1]; for (let k = 4; k < r.length; k += 2) c += r[k]; return c; });
+const lastCycle = ends.reduce((a, b) => Math.max(a, b), 0);
+const done = rows.filter(r => !(r[2] & 1)).length;
+const misses = rows.flatMap((r, n) => r[2] & 6 ? [n] : []), count = bit => rows.filter(r => r[2] & bit).length;
+const dataStage = stages.length - 2;                      // the last one before write back, where loads wait
+const missed = (r, stage) => stage === 0 ? r[2] & 2 : stage === dataStage && r[2] & 4;
+let cell = 16, top0 = first, left0 = rows[first][1];   // first visible row and cycle, may be fractions
+const rowHeight = () => Math.max(3, Math.min(20, cell * 1.25));
+
+$("title").textContent = document.title = title;
+$("summary").textContent = `${rows.length.toLocaleString()} instructions fetched, ${done.toLocaleString()} completed, ` +
+  `${lastCycle.toLocaleString()} cycles` + (misses.length ? `, cache misses: ${count(2)} fetch, ${count(4)} load` : "");
+function legend() {
+  $("legend").replaceChildren(...stages.map(s => {
+    const k = document.createElement("span"), i = document.createElement("i");
+    k.className = "key"; i.style.background = s[dark.matches ? 3 : 2]; k.append(i, s[1]); return k;
+  }), Object.assign(document.createElement("span"), {className: "soft", textContent: "pale = waits there, × = thrown away"}));
+  const k = document.createElement("span"), i = document.createElement("i");
+  k.className = "key"; i.style.cssText = "background: var(--miss); height: 3px"; k.append(i, "cache miss"); $("legend").append(k);
+}
+
+function prepare(canvas) {
+  const r = canvas.getBoundingClientRect(), d = devicePixelRatio || 1;
+  canvas.width = r.width * d; canvas.height = r.height * d;
+  const g = canvas.getContext("2d"); g.scale(d, d); g.clearRect(0, 0, r.width, r.height);
+  return [g, r.width, r.height];
+}
+const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+let height = 400, width = 1000;
+
+function draw() {
+  const [g, w, h] = prepare($("main")); width = w; height = h;
+  const rh = rowHeight(), ink = css("--ink"), soft = css("--soft"), line = css("--line");
+  const n0 = Math.floor(top0), n1 = Math.min(rows.length, Math.ceil(top0 + (h - TOP) / rh));
+  const cycles = (w - LEFT) / cell, x = c => LEFT + (c - left0) * cell;
+  g.save(); g.beginPath(); g.rect(LEFT, 0, w - LEFT, h); g.clip();
+  const step = [5, 10, 50, 100, 500, 1000].find(s => s * cell >= 60) || 5000;
+  g.font = "12px system-ui, sans-serif"; g.textAlign = "center"; g.lineWidth = 1;
+  for (let c = Math.ceil(left0 / step) * step; c <= left0 + cycles; c += step) {
+    g.strokeStyle = line; g.beginPath(); g.moveTo(x(c) + .5, TOP - 4); g.lineTo(x(c) + .5, h); g.stroke();
+    g.fillStyle = soft; g.fillText(c, x(c), 13);
+  }
+  g.beginPath(); g.rect(LEFT, TOP, w - LEFT, h - TOP); g.clip();
+  for (let n = n0; n < n1; n++) {
+    const r = rows[n], y = TOP + (n - top0) * rh, gap = rh > 8 ? 2 : 0;
+    if (ends[n] < left0 || r[1] > left0 + cycles) continue;
+    let c = r[1]; const fade = r[2] & 1 ? .45 : 1;
+    for (let k = 3; k < r.length; k += 2) {
+      const s = stages[r[k]], len = r[k + 1];
+      g.fillStyle = s[dark.matches ? 3 : 2];
+      if (len > 1) { g.globalAlpha = .3 * fade; g.fillRect(x(c + 1), y + gap, (len - 1) * cell, rh - 2 * gap || 1); }
+      g.globalAlpha = fade; g.fillRect(x(c) + (cell > 5 ? 1 : 0), y + gap, cell - (cell > 5 ? 2 : 0), rh - 2 * gap || 1);
+      if (cell >= 11) { g.fillStyle = s[4]; g.font = "11px system-ui, sans-serif"; g.fillText(s[0], x(c + .5), y + rh / 2 + 4); }
+      if (missed(r, r[k])) { g.fillStyle = css("--miss"); g.fillRect(x(c), y + rh - (rh > 8 ? 4 : 2), len * cell, rh > 8 ? 3 : 2); }
+      c += len;
+    }
+    g.globalAlpha = 1;
+    if (r[2] & 1 && cell >= 8) { g.fillStyle = soft; g.font = "12px system-ui"; g.fillText("×", x(c) + 7, y + rh / 2 + 4); }
+  }
+  g.restore();
+  g.save(); g.beginPath(); g.rect(0, TOP, LEFT - 6, h - TOP); g.clip(); g.textAlign = "left";
+  const every = Math.ceil(13 / rh);                       // when zoomed out, not every row has room for its text
+  g.font = `${rh >= 15 ? 12 : 10}px ui-monospace, monospace`;
+  for (let n = Math.ceil(n0 / every) * every; n < n1; n += every) {
+    const r = rows[n], y = TOP + (n - top0) * rh + rh / 2 + 4;
+    g.fillStyle = soft; g.globalAlpha = r[2] & 1 ? .6 : 1; g.fillText(String(n).padStart(6), 6, y);
+    g.fillStyle = r[2] & 1 ? soft : ink; g.fillText(r[0].toString(16).padStart(5, "0") + "  " + (text[r[0]] || "?"), 58, y);
+  }
+  g.restore();
+  $("row").value = Math.round(top0); $("cycle").value = Math.round(left0);
+  overview();
+}
+
+// Instructions completed per cycle, over the whole run
+let rate = null;
+function overview() {
+  const [g, w, h] = prepare($("overview")), bins = Math.max(1, Math.floor(w - 24)), per = (lastCycle + 1) / bins;
+  if (!rate || rate.length !== bins) {
+    rate = new Float32Array(bins);
+    rows.forEach((r, n) => { if (!(r[2] & 1)) rate[clamp(Math.floor((ends[n] - 1) / per), 0, bins - 1)] += 1 / per; });
+  }
+  g.fillStyle = css("--soft"); g.font = "11px system-ui, sans-serif";
+  g.fillText("Instructions completed per cycle (top = 1). Click to go there", 12, 10);
+  g.fillStyle = css("--line"); g.fillRect(12, h - 1, bins, 1);
+  g.fillStyle = css("--bar");
+  for (let b = 0; b < bins; b++) { const v = Math.min(1, rate[b]) * (h - 16); g.fillRect(12 + b, h - 1 - v, 1, v); }
+  g.strokeStyle = css("--ink");
+  g.strokeRect(12.5 + left0 / per, 14.5, Math.max(3, (width - LEFT) / cell / per), h - 16);
+}
+
+let queued = false;
+function redraw() { if (!queued) { queued = true; requestAnimationFrame(() => { queued = false; draw(); }); } }
+function goRow(n) {
+  top0 = clamp(n, 0, Math.max(0, rows.length - 1));
+  if ($("follow").checked) left0 = rows[Math.floor(top0)][1] + (top0 % 1) * ((rows[Math.floor(top0) + 1] || rows[Math.floor(top0)])[1] - rows[Math.floor(top0)][1]);
+  redraw();
+}
+function rowAt(cycle) {                                     // rows are sorted by their first cycle
+  let a = 0, b = rows.length - 1;
+  while (a < b) { const m = (a + b) >> 1; if (rows[m][1] < cycle) a = m + 1; else b = m; }
+  return a;
+}
+function goCycle(c) { left0 = clamp(c, 0, lastCycle); top0 = rowAt(left0); redraw(); }
+function zoom(f, px = LEFT) { const c = left0 + (px - LEFT) / cell; cell = clamp(cell * f, 1, 32); left0 = Math.max(0, c - (px - LEFT) / cell); redraw(); }
+
+const main = $("main");
+main.addEventListener("wheel", e => {
+  e.preventDefault();
+  const unit = e.deltaMode ? 20 : 1;
+  if (e.ctrlKey) return zoom(e.deltaY < 0 ? 1.15 : 1 / 1.15, Math.max(LEFT, e.offsetX));
+  const dx = e.shiftKey ? e.deltaY || e.deltaX : e.deltaX, dy = e.shiftKey ? 0 : e.deltaY;
+  if (dx) { left0 = clamp(left0 + dx * unit / cell, 0, lastCycle); redraw(); }
+  if (dy) goRow(top0 + dy * unit / rowHeight());
+}, {passive: false});
+let drag = null;
+main.addEventListener("pointerdown", e => { drag = [e.clientX, e.clientY, left0, top0]; main.setPointerCapture(e.pointerId); $("tip").style.display = "none"; });
+main.addEventListener("pointerup", () => drag = null);
+main.addEventListener("pointercancel", () => drag = null);
+main.addEventListener("pointermove", e => {
+  if (drag) {
+    left0 = clamp(drag[2] - (e.clientX - drag[0]) / cell, 0, lastCycle);
+    top0 = clamp(drag[3] - (e.clientY - drag[1]) / rowHeight(), 0, rows.length - 1);
+    return redraw();
+  }
+  const n = Math.floor(top0 + (e.offsetY - TOP) / rowHeight()), at = Math.floor(left0 + (e.offsetX - LEFT) / cell), r = rows[n], tip = $("tip");
+  let shown = "";
+  if (r && e.offsetY > TOP) {
+    shown = `${n}: ${r[0].toString(16).padStart(5, "0")}  ${text[r[0]] || "?"}`;
+    let c = r[1];
+    for (let k = 3; k < r.length; k += 2) {
+      const here = e.offsetX > LEFT && at >= c && at < c + r[k + 1];
+      shown += `\n${here ? "▸" : "  "} ${stages[r[k]][1]}: cycle ${c}${r[k + 1] > 1 ? ` to ${c + r[k + 1] - 1} (${r[k + 1]} cycles)` : ""}${missed(r, r[k]) ? ", cache miss" : ""}`;
+      c += r[k + 1];
+    }
+    if (r[2] & 1) shown += "\n   thrown away";
+  }
+  tip.textContent = shown; tip.style.display = shown ? "block" : "none";
+  const b = tip.getBoundingClientRect();
+  tip.style.left = clamp(e.clientX + 14, 0, innerWidth - b.width - 4) + "px"; tip.style.top = clamp(e.clientY + 14, 0, innerHeight - b.height - 4) + "px";
+});
+main.addEventListener("pointerleave", () => $("tip").style.display = "none");
+main.addEventListener("keydown", e => {
+  const page = Math.floor((height - TOP) / rowHeight()) - 2, side = (width - LEFT) / cell / 4;
+  const move = {m: () => misses.length && nextMiss(), ArrowDown: () => goRow(top0 + 1), ArrowUp: () => goRow(top0 - 1), PageDown: () => goRow(top0 + page), PageUp: () => goRow(top0 - page),
+    Home: () => goRow(0), End: () => goRow(rows.length - page), "+": () => zoom(1.25), "=": () => zoom(1.25), "-": () => zoom(.8),
+    ArrowLeft: () => { left0 = Math.max(0, left0 - side); redraw(); }, ArrowRight: () => { left0 = Math.min(lastCycle, left0 + side); redraw(); }}[e.key];
+  if (move) { e.preventDefault(); move(); }
+});
+$("overview").addEventListener("pointerdown", e => goCycle((e.offsetX - 12) / ($("overview").clientWidth - 24) * lastCycle));
+$("row").addEventListener("change", e => { goRow(+e.target.value); left0 = rows[Math.floor(top0)][1]; });
+$("cycle").addEventListener("change", e => goCycle(+e.target.value));
+$("in").onclick = () => zoom(1.25); $("out").onclick = () => zoom(.8);
+$("region").onclick = () => { goRow(first); left0 = rows[first][1]; };
+function nextMiss() {
+  const n = misses.find(n => n > Math.round(top0)) ?? misses[0];
+  goRow(n); left0 = rows[n][1];
+}
+$("miss").onclick = nextMiss; $("miss").disabled = !misses.length;
+addEventListener("resize", redraw);
+dark.addEventListener("change", () => { legend(); redraw(); });
+legend(); draw(); main.focus();
+</script>
+</html>

@@ -19,6 +19,7 @@ HW/
     ├── core_v1.31/
     ├── core_v1.4/
     ├── core_v1.5/
+    ├── core_v1.6/
     └── <current RTL sources>
 ```
 
@@ -389,6 +390,76 @@ C programs only gain if they are compiled for M, which the test runner does for 
 
 ---
 
+## v1.6 — Memory and Caches
+
+v1.6 is about memory that is slower than the core. Loads no longer stop the pipeline, and there are optional caches. Plain RV32I is now the main core.
+
+![Block diagram](mrv32_v1.6.svg)
+
+### Names
+
+From v1.6 on, a plain version number is RV32I, and extensions are added to the name:
+
+| Name | Parameters of `mrv32_core` |
+|---|---|
+| **v1.6** | `ZICSR = 0`, `RV32M = 0` (the defaults) |
+| **v1.6_zicsr** | `ZICSR = 1` |
+| **v1.6_m** | `RV32M = 1` |
+| **v1.6_zicsr_m** | both |
+
+The test runner also builds caches into the simulation: `v1.6+i2k+d2k` has 2 KB for instructions and 2 KB for data, `+d1k4w` is 1 KB with 4 ways (2 ways if not given).
+
+### Loads
+
+- A load sends its request in MEM and moves on. `LOAD_STAGES` (default 2) stages between MEM and WB, M1 and M2, give the memory time to answer. Independent instructions follow without waiting, so several loads can be on their way.
+- An instruction that needs the loaded value waits in ID until the value can be forwarded: up to 3 cycles if it comes right after the load.
+- The pipeline only stops if the memory takes longer than that, or does not accept a request: `a_ready` and `b_ready` are new inputs of the core.
+- This also fixes an error in v1.1 to v1.5: there, a load from outside the RAM right after another load returned the data of the first one instead of 0.
+
+### Caches
+
+`mrv32_cache.sv` goes between a port of the core and the memory. The same module serves instructions and data.
+
+- Size, ways (1, 2 or 4) and line size are parameters. Default: 2 KB, 2 ways, 16-byte lines.
+- A hit takes 2 cycles, which the pipeline is built for, so hits lose nothing compared with the ideal memory. One request per cycle.
+- Stores always go to the memory (write-through), and also to the cache if the line is there. So the memory always has the latest data, which keeps things simple for anything else that reads it.
+- The instruction cache does not notice stores, so programs that change their own code do not work with it.
+- With more than one way, the one that was not used for longest is replaced (exact with 2 ways, approximate with 4).
+
+### Results
+
+Cycles on MRVBench with the slow memory (`--slow-memory`: one request at a time, 10 cycles each, shared by instructions and data):
+
+| Program | No caches | 2 KB instruction cache | Both caches, 2 KB each | Ideal memory |
+|---|---|---|---|---|
+| `conv2d` | 327,730 | 47,116 | 31,851 | 30,805 |
+| `crc32` | 233,520 | 32,498 | 25,449 | 24,120 |
+| `dotprod` | 35,120 | 4,796 | 4,128 | 3,374 |
+| `fib` | 106,910 | 21,805 | 9,802 | 8,919 |
+| `listwalk` | 31,520 | 11,940 | 4,184 | 3,152 |
+| `matmul` | 363,480 | 44,454 | 36,084 | 35,236 |
+| `memcpy` | 18,170 | 5,690 | 3,638 | 1,561 |
+| `memsweep` | 139,110 | 26,270 | 20,636 | 13,911 |
+| `quicksort` | 165,840 | 30,865 | 15,552 | 14,451 |
+| `strings` | 154,860 | 41,280 | 18,497 | 17,876 |
+| `vadd` | 28,430 | 8,537 | 4,704 | 2,331 |
+| **Speed-up over no caches (geomean)** | 1.00x | 4.95x | **8.25x** | 10.59x |
+
+- With a memory that takes 20 cycles, both caches together save 12.9x.
+- What is left compared with the ideal memory is mostly the first access to each line: `memcpy`, `vadd` and `memsweep` read long arrays once.
+- On the ideal memory, v1.6 needs 1.15x fewer cycles than v1.4, because loads no longer stop the pipeline.
+
+How the default size was chosen: speed-up of the data cache over only a 2 KB instruction cache, average of all programs.
+
+| | 1 way | 2 ways | 4 ways |
+|---|---|---|---|
+| 1 KB | 1.49x | 1.62x | 1.62x |
+| 2 KB | 1.66x | **1.67x** | 1.67x |
+
+With 1 KB and one way, `vadd` is slower than without a data cache: its arrays compete for the same lines. A second way avoids that, and four ways bring nothing more. With the large inputs (`benchmarks_large`) the second way matters at 2 KB too: 1.15x fewer cycles on average than with one way, 1.46x on `strings` and 2.37x on `vadd`. Clock and area are in `HW/Synth/README.md`.
+
+---
+
 # Future Versions
 
 Future core versions will build incrementally on the current pipeline rather than replacing the architectural model wholesale.
@@ -398,7 +469,7 @@ Possible areas of evolution include:
 - deeper or more aggressive pipelining
 - dynamic branch prediction
 - more complete forwarding and hazard optimization
-- caches and a more sophisticated memory hierarchy
+- a more sophisticated memory hierarchy (prefetching, write-back)
 - higher-throughput memory interfaces
 - more hardware performance counters
 - interrupts

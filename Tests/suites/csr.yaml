@@ -1,7 +1,7 @@
 description: CSR instructions, counters and traps (core v1.2 and later, needs `make spike`)
 defaults:
   reference: spike
-  skip: [v1.0, v1.1, v1.31b, v1.4b, v1.5b, workb]
+  needs: [zicsr]
   expect: loop
 tests:
   - random: {seeds: [1, 60], length: 300, csr: true}
@@ -83,5 +83,5 @@ tests:
       2: j 2b
 
   # Timing-dependent, so self-checking instead of compared
-  - {source: SW/Programs/CSR/counters.s, reference: none, expect: tohost 0}
+  - {source: SW/Programs/CSR/counters.s, reference: none, expect: tohost 0, fast_memory: true}
   - {source: SW/Programs/CSR/cpi.c, reference: none, expect: tohost 0, cflags: -O1}

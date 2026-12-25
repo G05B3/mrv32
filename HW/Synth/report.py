@@ -30,9 +30,9 @@ def main():
     rows = list(runs())
     if not rows:
         sys.exit("error: no results in build/flow; run `make synth` first")
-    print(f"{'core':<6} {'stage':<7} {'target':>7} {'achieved':>9} {'clock':>8} {'hold slack':>11} {'cells':>7} {'area':>10}")
+    print(f"{'core':<14} {'stage':<7} {'target':>7} {'achieved':>9} {'clock':>8} {'hold slack':>11} {'cells':>7} {'area':>10}")
     for r in rows:
-        print(f"{r['core']:<6} {r['stage']:<7} {r['target']:>4.1f} ns {r['period']:>6.2f} ns {1000 / r['period']:>4.0f} MHz"
+        print(f"{r['core']:<14} {r['stage']:<7} {r['target']:>4.1f} ns {r['period']:>6.2f} ns {1000 / r['period']:>4.0f} MHz"
               f" {r['hold']:>8.2f} ns {r['cells']:>7,} {r['area'] / 1e6:>6.3f} mm2")
 
     if len(sys.argv) < 2:
@@ -50,12 +50,12 @@ def main():
     target = min(common)
     base = cores[0]
     print(f"\nMRVBench compared with {base} (geometric mean; clock after placement, {target} ns target)")
-    print(f"{'core':<6} {'clock':>8} {'fewer cycles':>13} {'real speed-up':>14}")
+    print(f"{'core':<14} {'clock':>8} {'fewer cycles':>13} {'real speed-up':>14}")
     for c in cores:
         tests = cycles[base].keys() & cycles[c].keys()
         gain = math.exp(sum(math.log(cycles[base][t] / cycles[c][t]) for t in tests) / len(tests))
         p = placed[c, target]
-        print(f"{c:<6} {1000 / p:>4.0f} MHz {gain:>12.2f}x {gain * placed[base, target] / p:>13.2f}x")
+        print(f"{c:<14} {1000 / p:>4.0f} MHz {gain:>12.2f}x {gain * placed[base, target] / p:>13.2f}x")
 
 
 if __name__ == "__main__":

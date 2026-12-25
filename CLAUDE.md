@@ -10,8 +10,12 @@ The Roadmap and Long-Term Goals in `README.md` are loose ideas, not decisions. D
 ## Layout
 
 - `HW/RTL/*.sv`: the **working copy** of the core; edit here.
-- `HW/RTL/core_v1.0/`, `core_v1.1/`, `core_v1.2/`, `core_v1.3/`, `core_v1.31/`, `core_v1.4/`, `core_v1.5/`: frozen snapshots for comparison; don't edit. New RTL features become a new `core_v<version>` snapshot with a section in `HW/RTL/README.md`.
+- `HW/RTL/core_v1.0/`, `core_v1.1/`, `core_v1.2/`, `core_v1.3/`, `core_v1.31/`, `core_v1.4/`, `core_v1.5/`, `core_v1.6/`: frozen snapshots for comparison; don't edit. New RTL features become a new `core_v<version>` snapshot with a section in `HW/RTL/README.md`.
 - `HW/RTL/mem_dual_port.sv`, `peripherals.sv`: simulation memory (2-cycle reads) and UART/TOHOST model, shared by all core versions.
+- `HW/RTL/mem_slow.sv`: same ports as `mem_dual_port.sv`, but one shared memory that serves one request at a time (`--slow-memory [N]`, 10 cycles each by default). Measure memory work on both.
+- `HW/RTL/mem_random.sv`: random delays (`--random-memory`), to find bugs that fixed timing hides.
+- `HW/RTL/mrv32_cache.sv` (data in `mrv32_cache_ram.sv`): optional cache between a memory port and the memory, instantiated by the testbench, not by the core. Selected in the core name: `work+i2k+d2k`, `+d1k4w` for 4 ways (default 2). Needs `--slow-memory` or `--random-memory`.
+- `HW/RTL/mrv32_v1.6.svg`: hand-drawn block diagram; update it when blocks or connections change.
 - `HW/RTL/instant_mem.sv`: zero-latency alternative that defines the same module name; never compile both. Does not work with v1.3 and later.
 - `Tests/`: test runner (`mrvtest.py`), YAML suites, random program generator. Format described in `Tests/README.md`.
 - `HW/Sim/mrv_tb.sv`: the testbench the runner uses. The rest of `HW/Sim/` is older testbenches and prebuilt hex programs.
@@ -22,13 +26,15 @@ The Roadmap and Long-Term Goals in `README.md` are loose ideas, not decisions. D
 ## Architecture
 
 - RV32I. v1.2 adds Zicsr, machine-mode exceptions and FENCE as a no-op; no interrupts. v1.5 adds M. `mrvtest.py` compiles C with `-march=rv32im_zicsr` for cores with M (compared with Spike, since the ISS stays RV32I) and `rv32i_zicsr` for the others, which get multiply/divide from `-lgcc`.
+- From v1.6 on, a plain name (`v1.6`, `work`) is RV32I, and extensions are added: `v1.6_zicsr`, `work_m`, `work_zicsr_m`. The plain core is the main one: tune and route that one. An extension that is off must cost nothing.
 - v1.0: one instruction in flight. v1.1: 5-stage in-order pipeline (IF/ID/EX/MEM/WB) with MEM->EX and WB->EX forwarding, a load-use stall, and branches/jumps resolved in MEM.
 - v1.2: same pipeline; CSR accesses, exceptions and `mret` happen in MEM and share the branch flush (`redirect`).
 - Up to v1.3 the register file is read in EX. From v1.31 on it is read in ID, which also picks the forwarding source; load and CSR results are forwarded from WB only, with a one-cycle stall if used right away.
-- `ZICSR` (parameter of `mrv32_core`, v1.31 on): 0 leaves out CSRs and traps, and any exception stops the core with `illegal_instr`. `RV32M` (v1.5 on): 0 leaves out the M extension. The tools use a final `b` for no Zicsr and a final `i` for no M: `v1.5b`, `v1.5i`, `workb`, `worki`.
+- `ZICSR` (parameter of `mrv32_core`, v1.31 on): 0 leaves out CSRs and traps, and any exception stops the core with `illegal_instr`. `RV32M` (v1.5 on): 0 leaves out the M extension. Both default to 0 from v1.6 on. For v1.31 to v1.5 the tools use a final `b` for no Zicsr and a final `i` for no M: `v1.5b`, `v1.5i`.
 - v1.4 fetch: a BTB (`mrv32_btb.sv`) predicts the request after the current one; its tags are partial, so any instruction can carry a prediction and MEM checks them all. There is no static prediction in ID by default. Parameters `BTB_ENTRIES`, `STATIC_PREDICT`, `FETCH_DEPTH`; the measurements behind the defaults are in `HW/RTL/README.md`.
 - M: the multiplier works in EX and MEM without stalling, the divider stalls in MEM. Their results are forwarded from WB only, like loads. The multiplier's adder tree is written out by hand because `*` was far too slow.
-- The LSU is blocking: loads stall the pipeline until the data arrives. From v1.3 on, requests are sent in the first MEM cycle and stores do not stall.
+- v1.6 loads do not stall: they send the request in MEM and pick up the data `LOAD_STAGES` (default 2) stages later, in the last stage before WB (M2). Users of the value wait in ID. The pipeline stalls only if the data is late (`load_wait`), the memory does not accept a request (`port_wait`, from `a_ready`/`b_ready`) or a division runs. Side effects in MEM must be gated by `!stall`.
+- Up to v1.5 the LSU is blocking: loads stall the pipeline until the data arrives. From v1.3 on, requests are sent in the first MEM cycle and stores do not stall.
 - v1.3 fetch: a flush empties the buffer and refetches in the same cycle, dropping stale responses. JAL and backward branches are predicted taken in ID (`predict`); MEM fixes mispredictions (`redirect`). Up to v1.2, wrong-path entries drained one by one.
 - Bubbles must be real NOPs: the hazard logic uses the decoded fields without checking the valid bit.
 - Memory map: 1 MiB RAM at `0x00000000` (reset PC is 0); UART TX `0x10000000`; TOHOST `0x10000010` (a word write ends the simulation with that exit code). The source of truth is `SW/Link/memmap.mk`, but the RTL repeats the values in `mrv32_pkg.sv`, `mrv32_core.sv` and `peripherals.sv`.
@@ -48,6 +54,7 @@ make test SUITE=benchmarks CORES="v1.0 work" # compare core versions
 make run PROG=dotprod                        # one program, by name or path
 make run PROG=x.s REF=spike                  # ... compared with Spike instead of the ISS (needed for CSRs/traps)
 make sim PROG=x.c                            # only run it on the RTL and show what it prints (mrv_printf)
+make pipeline PROG=vadd                      # how instructions move through the pipeline, as text and for the Konata viewer (v1.6 on)
 make wave PROG=hazard1                       # compare one program and open GTKWave
 make test SUITE=benchmarks                   # metric tables: speed-ups, instruction mix, lost cycles (also .csv)
 make test SUITE=benchmarks_large             # larger inputs, several minutes, not part of `all`
@@ -55,7 +62,7 @@ make synth CORES=v1.3 PERIOD=5.0             # clock and area estimate, 2-4 min 
 make pnr CORES=v1.3 PERIOD=6.5               # full layout, about 30 min
 ```
 
-Run `make test` after any RTL or ISS change (with `CORES="work workb worki"` for RTL). It compares ISS and RTL at every retired instruction and exits non-zero on failure. On first use, suites download the pinned riscv-tests and build Spike (several minutes).
+Run `make test` after any RTL or ISS change (with `CORES="work work_zicsr work_m work_zicsr_m"` for RTL, plus `make memtest`, and for the caches `CORES=work+i64+d64 ARGS=--random-memory`). It compares ISS and RTL at every retired instruction and exits non-zero on failure. On first use, suites download the pinned riscv-tests and build Spike (several minutes).
 
 ## Gotchas
 
@@ -64,6 +71,7 @@ Run `make test` after any RTL or ISS change (with `CORES="work workb worki"` for
 - `test3.s` and `test7.s` are expected failures: they use the MMIO region as RAM. The ISS stores and returns that data, while the RTL returns 0 for MMIO loads.
 - The synthesis front end is stricter than Icarus. Options in `HW/Synth/config.mk` let the frozen cores through.
 - Icarus silently creates a wire for any undeclared name in a port connection, including package constants. `mrvtest.py` refuses to build such RTL; compute the value in a declared signal instead.
+- v1.1 to v1.5 return the previous load's data for a load outside the RAM that follows another load (`load_outside_ram`, `xfail`); v1.6 returns 0.
 - v1.0 and v1.1 have known illegal-instruction bugs, marked `xfail` in `Tests/suites/directed.yaml`: v1.1 never stops on them, and v1.0 misses encodings with a bad `funct3`/`funct7`.
 - `SW/ISS/Makefile` regenerates the memory map header into `SW/ISS/include/` (lowercase), but the tracked one that everything uses is `SW/ISS/Include/`. After changing `memmap.mk`, copy it over.
 - Stale, ignore: `core_tb.sv`, `lsu_tb`, `mem_tb`, `validate.sv`, and `HW/RTL/full.sv` (all sources pasted together for sharing with an AI chat).

@@ -1,7 +1,7 @@
 description: Multiplication and division (core v1.5 and later, needs `make spike`)
 defaults:
   reference: spike
-  only: [v1.5, v1.5b, work, workb]
+  needs: [m]
   expect: loop
 tests:
   # Official riscv-tests
@@ -10,7 +10,7 @@ tests:
   - random: {seeds: [1, 40], length: 300, m: true}
   # With CSRs and traps too. Reads minstret, which must count a stalled division once
   - random: {seeds: [1, 20], length: 300, m: true, csr: true}
-    only: [v1.5, work]
+    needs: [m, zicsr]
 
   # Results straight into dependent instructions, and around loads, stores and branches
   - name: muldiv_hazards

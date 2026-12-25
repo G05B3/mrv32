@@ -26,6 +26,7 @@ module mrv32_div (
     input  logic        rst_n,
 
     input  logic        request,
+    input  logic        hold,      // the result cannot leave yet: keep it
     input  logic [2:0]  funct3,
     input  logic [31:0] dividend,
     input  logic [31:0] divisor,
@@ -80,7 +81,7 @@ module mrv32_div (
                     count     <= count - 5'd1;
                     if (count == 5'd0) state <= FINISHED;
                 end
-                default: state <= IDLE;
+                default: if (!hold) state <= IDLE;
             endcase
         end
     end

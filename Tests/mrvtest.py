@@ -23,7 +23,7 @@ from pathlib import Path
 import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import gen_random
+import gen_random, pipeline
 
 ROOT = Path(__file__).resolve().parent.parent
 RTL, SIM, SW = ROOT / "HW/RTL", ROOT / "HW/Sim", ROOT / "SW"
@@ -31,7 +31,8 @@ SUITES, BUILD = ROOT / "Tests/suites", ROOT / "build"
 PREFIX = os.environ.get("RISCV_PREFIX", "riscv64-unknown-elf-")
 TIMEOUT = 300  # seconds of wall time per tool invocation
 SPIKE_TIMEOUT = 60
-DEFAULTS = {"max_instrs": 20000, "cflags": [], "xfail": None, "expect": None, "reference": "iss", "skip": [], "only": [], "suffix": ""}
+DEFAULTS = {"max_instrs": 20000, "cflags": [], "xfail": None, "expect": None, "reference": "iss", "skip": [], "only": [], "needs": [], "lacks": [], "suffix": "",
+            "fast_memory": False}
 REFERENCES = ("iss", "spike", "none")
 # Spike has its own devices in the first pages, so its programs are linked here and the
 # RTL gets a jump from the reset address.
@@ -198,32 +199,77 @@ def find_spike(has_m):
     return {"path": Path(path), "hash": key, "dtb": dtb, "args": spike_args}
 
 
-# Configurations of a core that have a name of their own: folder and core parameters.
-# A final b means without Zicsr, a final i without the M extension.
+# From v1.6 on a plain name means RV32I, and _zicsr and _m add extensions, in any combination.
+EXTENSIONS = {"zicsr": ".ZICSR(1)", "m": ".RV32M(1)"}
+# Before that a plain name had them all: a final b means without Zicsr, a final i without M
 VARIANTS = {"v1.31b": ("v1.31", ".ZICSR(0)"), "v1.4b": ("v1.4", ".ZICSR(0)"),
-            "workb": ("work", ".ZICSR(0)"),
-            "v1.5b": ("v1.5", ".ZICSR(0)"), "v1.5i": ("v1.5", ".RV32M(0)"), "worki": ("work", ".RV32M(0)")}
+            "v1.5b": ("v1.5", ".ZICSR(0)"), "v1.5i": ("v1.5", ".RV32M(0)")}
 
 
-def build_core(core, latency):
-    source_name, params = VARIANTS.get(core, (core, ""))
+def cache_config(core):
+    """Splits work+i2k+d2k4w (instruction and data cache) into the core name and {kind: (bytes, ways)}. 2 ways if not given."""
+    name, *caches = core.split("+")
+    sizes = {}
+    for c in caches:
+        m = re.fullmatch(r"([id])(\d+)(k?)(?:([124])w)?", c)
+        size = int(m[2]) * (1024 if m[3] else 1) if m else 0
+        ways = int(m[4] or 2) if m else 1
+        if size < 32 * ways or size & (size - 1):
+            raise TestError(f"'{c}' in '{core}' is not a cache: use +i or +d, a power of two of at least 32 bytes per way, "
+                            "and 1w, 2w or 4w for the ways (2 if left out), as in work+i2k+d2k4w")
+        sizes[m[1]] = size, ways
+    return name, sizes
+
+
+def core_config(core):
+    """Folder name and parameters of a core name such as work_zicsr_m."""
+    if core in VARIANTS:
+        return VARIANTS[core]
+    m = re.fullmatch(rf"(.+?)((?:_(?:{'|'.join(EXTENSIONS)}))*)", core)
+    return m[1], ",".join(p for e, p in EXTENSIONS.items() if e in m[2].split("_"))
+
+
+def build_core(core, args):
+    latency = args.slow_memory or args.random_memory or args.mem_latency
+    core_name, caches = cache_config(core)
+    if caches and not (args.slow_memory or args.random_memory):
+        raise TestError("caches need --slow-memory (or --random-memory): the ideal memory is as fast as a cache")
+    source_name, params = core_config(core_name)
     d = RTL if source_name == "work" else RTL / f"core_{source_name}"
     if not d.is_dir():
-        d = Path(core).resolve()
+        d = Path(source_name).resolve()
     if not (d / "mrv32_core.sv").is_file():
         raise TestError(f"no core '{core}'")
     pkg, top = d / "mrv32_pkg.sv", d / "mrv32_core.sv"
-    middle = sorted(p for p in d.glob("mrv32_*.sv") if p not in (pkg, top))
-    srcs = [pkg, *middle, top, RTL / "mem_dual_port.sv", RTL / "peripherals.sv", SIM / "mrv_tb.sv"]
+    middle = sorted(p for p in d.glob("mrv32_*.sv") if p not in (pkg, top) and not p.name.startswith("mrv32_cache"))
+    srcs = [pkg, *middle, top, RTL / ("mem_slow.sv" if args.slow_memory else "mem_random.sv" if args.random_memory else "mem_dual_port.sv"), RTL / "peripherals.sv", SIM / "mrv_tb.sv"]
     version = subprocess.run(["iverilog", "-V"], capture_output=True, text=True).stdout.split("\n")[0] \
         if shutil.which("iverilog") else ""
     source = top.read_text()
     defines = []
-    if "load_stall" in source:
+    if "load_wait" in source:
+        defines = ["-DHAS_LOAD_WAIT"]
+        if latency == 1:  # the core must not expect data later than it comes
+            params = ",".join(filter(None, [params, ".LOAD_STAGES(1)"]))
+    elif "load_stall" in source:
         flush = "redirect" if "redirect" in source else "take_branch"
         defines = ["-DHAS_LOAD_STALL", f"-DFLUSH_SIGNAL=core.{flush}"]
+    profile = bool(defines)
+    if "a_ready" in source:
+        defines.append("-DHAS_READY")
+    elif caches:
+        raise TestError(f"{core_name} cannot work with a cache (v1.6 and later can)")
+    if "trap_vector" in source:
+        defines.append("-DHAS_TRAPS")
+    if caches:
+        srcs[1:1] = [d / "mrv32_cache_ram.sv", d / "mrv32_cache.sv"]
+        defines += [f"-D{kind.upper()}CACHE_{what}={n}" for kind, cache in caches.items() for what, n in zip(("BYTES", "WAYS"), cache)]
     if params:
         defines.append(f"-DCORE_PARAMS={params}")
+    if args.slow_memory:
+        defines.append("-DSLOW_MEM")
+    elif args.random_memory:
+        defines.append("-DRANDOM_MEM")
     key = digest(*srcs, version, latency, *defines)
     out = BUILD / "rtl" / key[:12] / "sim.vvp"
     if not out.exists():
@@ -237,9 +283,16 @@ def build_core(core, latency):
             tmp.unlink()
             raise TestError("undeclared names in the RTL:\n  " + "\n  ".join(implicit))
         tmp.rename(out)
-    label = core if d.is_relative_to(RTL) else d.name
-    return {"path": out, "hash": key, "name": label, "iverilog": version, "profile": bool(defines),
-            "has_m": "parameter bit RV32M" in source and ".RV32M(0)" not in params}
+    label = core if d.is_relative_to(RTL) else Path(core).name
+
+    def has(parameter):
+        value = re.search(rf"\.{parameter}\((\d)\)", params) or re.search(rf"parameter bit {parameter} = 1'b(\d)", source)
+        return bool(value) and value[1] == "1"
+    features = {name for name, there in {
+        "zicsr": has("ZICSR") if "parameter bit ZICSR" in source else (d / "mrv32_csr.sv").is_file(),
+        "m": has("RV32M")}.items() if there}
+    return {"path": out, "hash": key, "name": label, "iverilog": version, "profile": profile,
+            "features": features, "has_ready": "a_ready" in source, "has_m": "m" in features}
 
 
 def compile_program(test, has_m=False):
@@ -398,11 +451,12 @@ def run_reference(kind, ref, d, max_instrs, has_m, expect):
 
 
 def make_stats(values, profile):
-    cycles, instret, load, store, use, div = map(int, values)
+    cycles, instret, load, store, use, div, imiss, dmiss = map(int, values)
     stats = {"cycles": cycles, "instret": instret, "cpi": round(cycles / max(instret, 1), 3)}
     if profile:
         stats["lost"] = {"load": load, "store": store, "load_use": use, "divide": div,
                          "refetch": cycles - instret - load - store - use - div}
+        stats["imiss"], stats["dmiss"] = imiss, dmiss
     return stats
 
 
@@ -442,8 +496,8 @@ def run_one(test, core, refs, args, git):
     kind = test["reference"]
     ref = refs[kind, core["has_m"]]
     settings = {"max_instrs": args.max_instrs or test["max_instrs"], "reference": kind,
-                "mem_latency": args.mem_latency}
-    max_cycles = settings["max_instrs"] * (60 + 10 * args.mem_latency) + 1000
+                "mem_latency": args.mem_latency, "slow_memory": args.slow_memory, "random_memory": args.random_memory}
+    max_cycles = settings["max_instrs"] * (60 + 10 * (args.slow_memory or args.random_memory or args.mem_latency)) + 1000
     key = digest(test["image"], core["hash"], ref["hash"], json.dumps(settings, sort_keys=True))
     d = BUILD / "runs" / test["name"] / f"{core['name']}-{key[:12]}"
     xfail = test["xfail"]
@@ -466,13 +520,13 @@ def run_one(test, core, refs, args, git):
             plus.append("+VCD=wave.vcd")
         r = sh(["vvp", "-n", core["path"], *plus], cwd=d)
         (d / "rtl.out").write_text(r.stdout + r.stderr)
-        if m := re.search(r"MRV_STATS cycles=(\d+) instret=(\d+) load=(\d+) store=(\d+) load_use=(\d+) div=(\d+)", r.stdout):
+        if m := re.search(r"MRV_STATS cycles=(\d+) instret=(\d+) load=(\d+) store=(\d+) load_use=(\d+) div=(\d+) imiss=(\d+) dmiss=(\d+)", r.stdout):
             stats = make_stats(m.groups(), core["profile"])
             regions = re.findall(r"MRV_REGION id=(\d+) cycles=(\d+) instret=(\d+) load=(\d+) store=(\d+) "
-                                 r"load_use=(\d+) div=(\d+)", r.stdout)
+                                 r"load_use=(\d+) div=(\d+) imiss=(\d+) dmiss=(\d+)", r.stdout)
             if regions:  # report the timed part only; keep the whole program as "total"
                 total = stats
-                stats = make_stats([sum(int(g[i]) for g in regions) for i in range(1, 7)], core["profile"])
+                stats = make_stats([sum(int(g[i]) for g in regions) for i in range(1, 9)], core["profile"])
                 stats["total"] = total
                 stats["regions"] = [{"id": int(g[0]), **make_stats(g[1:], core["profile"])} for g in regions]
             stats["mix"] = instruction_mix(d / "rtl.log", d / "prog.hex", bool(regions))
@@ -522,9 +576,14 @@ def simulate(test, core, args):
     d = BUILD / "sim" / f"{test['name']}-{core['name']}"
     d.mkdir(parents=True, exist_ok=True)
     cmd = ["vvp", "-n", core["path"], f"+PROG={test['hex']}", "+LOG=/dev/null",
-           f"+MAX_INSTRS={args.max_instrs or 2**31 - 1}", f"+MAX_CYCLES={2**31 - 1}"]
+           f"+MAX_INSTRS={args.max_instrs or 2**31 - 1}", f"+MAX_CYCLES={2**31 - 1}",
+           f"+STOP_ON_ILLEGAL={2 if 'zicsr' in core['features'] else 1}"]
     if args.vcd:
         cmd.append("+VCD=wave.vcd")
+    if args.pipeline is not None:
+        if not core["has_ready"]:
+            raise TestError(f"{core['name']} has no pipeline trace (v1.6 and later have)")
+        cmd.append("+PIPE=pipeline.log")
     if shutil.which("stdbuf"):
         cmd = ["stdbuf", "-oL", *cmd]  # line by line, instead of all at the end
     stats = []
@@ -554,6 +613,13 @@ def simulate(test, core, args):
     how = ENDINGS.get(end, end) if code is None else f"exit code {code}"
     print(f"--- {core['name']}: {how} | {instrs:,} instructions, {cycles:,} cycles, CPI {cycles / max(instrs, 1):.2f}"
           f" | {time.monotonic() - start:.1f} s")
+    if args.pipeline is not None:
+        first, _, count = args.pipeline.partition(":")
+        text, total = pipeline.convert(d / "pipeline.log", test["elf"], d / "pipeline.kanata", d / "pipeline.svg", d / "pipeline.html",
+                                       f"{test['name']} on {core['name']}", int(first) if first else None, int(count or 40))
+        print(f"\n{text}\n\nThis part as a picture, for a browser: {rel(d / 'pipeline.svg')}\n"
+              f"All {total:,} fetched instructions, to slide through in a browser: {rel(d / 'pipeline.html')}\n"
+              f"  or in the Konata viewer: {rel(d / 'pipeline.kanata')}")
     return 0 if code is not None or end == "loop" else 1  # the exit code is for the user to judge
 
 
@@ -642,8 +708,16 @@ def metric_tables(by_test, cores, profile):
     if rows:
         table("Where the cycles go (% of cycles), and average cycles lost per load and per taken branch or jump\n"
               "(late use = waiting for the result of a load, CSR read, multiplication or division;\n"
-              " refetch = fetching again after branches, jumps and traps, including mispredictions)",
-              ["", "core", "cycles", "working", "load", "store", "late use", "divide", "refetch", "per load", "per jump"], rows)
+              " fetch = waiting for instructions after branches, jumps and traps, or for a slow memory)",
+              ["", "core", "cycles", "working", "load", "store", "late use", "divide", "fetch", "per load", "per jump"], rows)
+
+
+    rows = [[t, c, r["imiss"], f"{1000 * r['imiss'] / max(r['instret'], 1):.1f}",
+             *([r["dmiss"], percent(r["dmiss"], r["mix"]["loads"])] if "+d" in c else ["-", "-"])]
+            for t, row in shown.items() for c in cores if "+" in c and "imiss" in (r := row.get(c, {}))]
+    if rows:
+        table("Cache misses: for instructions, also per 1000 instructions, and for loads, also in % of all loads",
+              ["", "core", "instr", "per 1000", "load", "of loads"], rows)
 
 
 def write_csv(path, results):
@@ -700,6 +774,8 @@ def main():
                          "tests that must end in 'illegal' keep their own")
     ap.add_argument("--sim", action="store_true", help="only run one program on the RTL and show what it prints: "
                     "no reference, no comparison, no instruction limit (unless -n)")
+    ap.add_argument("--pipeline", nargs="?", const="", metavar="FIRST:COUNT", help="with --sim: show how instructions move "
+                    "through the pipeline (default: 40 from the start of the timed part, or of the program)")
     ap.add_argument("--no-m", action="store_true", help="compile C programs without the M extension on every core "
                     "(implied by --ref iss)")
     ap.add_argument("-k", "--filter", help="only run tests whose name contains this text")
@@ -708,6 +784,10 @@ def main():
     ap.add_argument("-v", "--verbose", action="store_true", help="also explain expected failures")
     ap.add_argument("--profile", action="store_true", help="show the instruction mix and where the cycles go for every program, not only MRVBench")
     ap.add_argument("--mem-latency", type=int, default=2, metavar="N", help="memory read latency (default: 2)")
+    ap.add_argument("--slow-memory", type=int, nargs="?", const=10, metavar="N", help="one memory for instructions and "
+                    "data that serves one request at a time, N cycles each (default without N: 10)")
+    ap.add_argument("--random-memory", type=int, nargs="?", const=8, metavar="N", help="a memory that answers after a "
+                    "random time, N cycles at most (default without N: 8). Finds bugs that fixed timing hides")
     ap.add_argument("--vcd", action="store_true", help="write wave.vcd in each run folder")
     ap.add_argument("--wave", action="store_true", help="like --vcd, then open GTKWave (single run only)")
     ap.add_argument("--list", action="store_true", help="list the available suites")
@@ -715,6 +795,12 @@ def main():
 
     if args.mem_latency < 1:
         raise TestError("--mem-latency must be at least 1")
+    if args.slow_memory is not None and args.slow_memory < 1:
+        raise TestError("--slow-memory must be at least 1")
+    if args.random_memory is not None and (args.random_memory < 2 or args.slow_memory):
+        raise TestError("--random-memory must be at least 2, and excludes --slow-memory")
+    if args.pipeline is not None and not (args.sim and re.fullmatch(r"\d*(:\d+)?", args.pipeline)):
+        raise TestError("--pipeline needs --sim, and FIRST:COUNT must be two numbers, as in 100:40")
     if args.list or not args.targets:
         for p in sorted(SUITES.glob("*.yaml")):
             print(f"{p.stem:14} {(yaml.safe_load(p.read_text()) or {}).get('description', '')}")
@@ -735,7 +821,9 @@ def main():
         old = unique.setdefault(t["name"], t)
         if old != t:
             raise TestError(f"two different tests are both named '{t['name']}'; give one a 'name'")
-    tests = list(unique.values())
+    tests = [t for t in unique.values() if not ((args.slow_memory or args.random_memory) and t["fast_memory"])]
+    if not tests:
+        raise TestError("the selected test only works without --slow-memory and --random-memory")
     if args.wave and len(tests) * len(cores) != 1:
         raise TestError("--wave needs exactly one test and one core")
     args.vcd = args.vcd or args.wave
@@ -743,7 +831,7 @@ def main():
     if args.sim:
         if len(tests) != 1:
             raise TestError("--sim needs exactly one program")
-        built = [build_core(c, args.mem_latency) for c in cores]
+        built = [build_core(c, args) for c in cores]
         test = {**tests[0], "reference": "none"}
         status = max([simulate(compile_program(test, uses_m(test, c, args)), c, args) for c in built])
         wave = BUILD / "sim" / f"{test['name']}-{built[0]['name']}" / "wave.vcd"
@@ -758,7 +846,7 @@ def main():
         tests = [t if t["reference"] == "none" or t["expect"] == "illegal" else {**t, "reference": args.ref}
                  for t in tests]
 
-    git, built = provenance(), [build_core(c, args.mem_latency) for c in cores]
+    git, built = provenance(), [build_core(c, args) for c in cores]
     names = [c["name"] for c in built]
     if len(set(names)) != len(names):
         raise TestError("two of the selected cores have the same name")
@@ -766,7 +854,8 @@ def main():
         runs = []  # (test, core, compiled with M)
         for t in tests:
             for c in built:
-                if c["name"] not in t["skip"] and (not t["only"] or c["name"] in t["only"]):
+                if (c["name"] not in t["skip"] and (not t["only"] or c["name"] in t["only"])
+                        and set(t["needs"]) <= c["features"] and not set(t["lacks"]) & c["features"]):
                     m = uses_m(t, c, args)
                     # The ISS only models RV32I
                     runs.append(({**t, "reference": "spike"} if m and t["reference"] == "iss" else t, c, m))

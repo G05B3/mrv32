@@ -10,7 +10,9 @@
 //   (hang: nothing retired for HANG_CYCLES cycles)
 //
 // Plusargs: PROG=<hex> LOG=<file> MAX_INSTRS=<n> MAX_CYCLES=<n> VCD=<file>
-//           STOP_ON_ILLEGAL=<0|1>  0 lets the core's own trap handler deal with it
+//           PIPE=<file>    what is in each pipeline stage in every cycle, for Tests/pipeline.py
+//           STOP_ON_ILLEGAL=<0|1|2>  0 lets the core's own trap handler deal with it, 2 only if
+//                    there is one (mtvec is not 0)
 //
 // Works with every core version that keeps the internal signal names used in
 // the "Core probes" section.
@@ -53,7 +55,7 @@ module mrv_tb #(
   end
 
   // ---------------- DUT ----------------
-  logic                  a_valid, a_rvalid, b_valid, b_rvalid;
+  logic                  a_valid, a_ready, a_rvalid, b_valid, b_ready, b_rvalid;
   logic [ADDR_WIDTH-1:0] a_addr, b_addr;
   logic [31:0]           a_wdata, a_rdata, b_wdata, b_rdata;
   logic [3:0]            a_wstrb, b_wstrb;
@@ -65,6 +67,9 @@ module mrv_tb #(
 `endif
   mrv32_core #(`CORE_PARAMS) core (
     .clk(clk), .rst_n(rst_n),
+`ifdef HAS_READY  // v1.6 and later
+    .a_ready(a_ready), .b_ready(b_ready),
+`endif
     .a_valid(a_valid), .a_addr(a_addr), .a_wdata(a_wdata), .a_wstrb(a_wstrb),
     .a_rdata(a_rdata), .a_rvalid(a_rvalid),
     .b_valid(b_valid), .b_addr(b_addr), .b_wdata(b_wdata), .b_wstrb(b_wstrb),
@@ -73,13 +78,87 @@ module mrv_tb #(
     .illegal_instr(illegal_instr)
   );
 
-  dual_port_byte_mem #(.MEM_BYTES(MEM_BYTES), .ADDR_WIDTH(ADDR_WIDTH), .RD_LATENCY(RD_LATENCY)) mem (
+  // A request counts when the memory is ready. Older cores do not wait for that
+  logic mem_a_ready, mem_b_ready;
+`ifdef HAS_READY
+  localparam logic WAITS = 1'b1;
+`else
+  localparam logic WAITS = 1'b0;
+`endif
+
+  // Instruction port of the memory, behind the cache if there is one
+  localparam integer LINE_BYTES = 16;
+  logic                  ma_valid, ma_rvalid, icache_miss;
+  logic [ADDR_WIDTH-1:0] ma_addr;
+  logic [31:0]           ma_rdata;
+`ifdef ICACHE_BYTES
+  localparam integer A_WORDS = LINE_BYTES / 4;
+  mrv32_cache #(.BYTES(`ICACHE_BYTES), .WAYS(`ICACHE_WAYS), .LINE_BYTES(LINE_BYTES)) icache (
     .clk(clk), .rst_n(rst_n),
-    .a_valid(a_valid), .a_addr(a_addr), .a_wdata(a_wdata), .a_wstrb(a_wstrb),
-    .a_rdata(a_rdata), .a_rvalid(a_rvalid),
-    .b_valid(b_valid), .b_addr(b_addr), .b_wdata(b_wdata), .b_wstrb(b_wstrb),
-    .b_rdata(b_rdata), .b_rvalid(b_rvalid)
+    .valid(a_valid), .ready(a_ready), .addr(a_addr), .wdata(32'd0), .wstrb(4'd0), .rvalid(a_rvalid), .rdata(a_rdata),
+    .m_valid(ma_valid), .m_ready(mem_a_ready), .m_addr(ma_addr), .m_wdata(), .m_wstrb(), .m_rvalid(ma_rvalid), .m_rdata(ma_rdata)
   );
+  assign icache_miss = icache.miss;
+`else
+  localparam integer A_WORDS = 1;
+  assign a_ready     = mem_a_ready;
+  assign ma_valid    = a_valid;
+  assign ma_addr     = a_addr;
+  assign a_rvalid    = ma_rvalid;
+  assign a_rdata     = ma_rdata;
+  assign icache_miss = 1'b0;
+`endif
+
+  // The same for data
+  logic                  mb_valid, mb_rvalid, dcache_miss;
+  logic [ADDR_WIDTH-1:0] mb_addr;
+  logic [31:0]           mb_wdata, mb_rdata;
+  logic [3:0]            mb_wstrb;
+`ifdef DCACHE_BYTES
+  localparam integer B_WORDS = LINE_BYTES / 4;
+  mrv32_cache #(.BYTES(`DCACHE_BYTES), .WAYS(`DCACHE_WAYS), .LINE_BYTES(LINE_BYTES)) dcache (
+    .clk(clk), .rst_n(rst_n),
+    .valid(b_valid), .ready(b_ready), .addr(b_addr), .wdata(b_wdata), .wstrb(b_wstrb), .rvalid(b_rvalid), .rdata(b_rdata),
+    .m_valid(mb_valid), .m_ready(mem_b_ready), .m_addr(mb_addr), .m_wdata(mb_wdata), .m_wstrb(mb_wstrb),
+    .m_rvalid(mb_rvalid), .m_rdata(mb_rdata)
+  );
+  assign dcache_miss = dcache.miss;
+`else
+  localparam integer B_WORDS = 1;
+  assign b_ready     = mem_b_ready;
+  assign mb_valid    = b_valid;
+  assign mb_addr     = b_addr;
+  assign mb_wdata    = b_wdata;
+  assign mb_wstrb    = b_wstrb;
+  assign b_rvalid    = mb_rvalid;
+  assign b_rdata     = mb_rdata;
+  assign dcache_miss = 1'b0;
+`endif
+
+`ifdef SLOW_MEM  // one request at a time, RD_LATENCY cycles each, instructions and data together
+  slow_mem #(.MEM_BYTES(MEM_BYTES), .ADDR_WIDTH(ADDR_WIDTH), .LATENCY(RD_LATENCY), .A_WORDS(A_WORDS), .B_WORDS(B_WORDS)) mem (
+`elsif RANDOM_MEM  // answers after a random time, RD_LATENCY cycles at most
+  random_mem #(.MEM_BYTES(MEM_BYTES), .ADDR_WIDTH(ADDR_WIDTH), .MAX_LATENCY(RD_LATENCY), .A_WORDS(A_WORDS), .B_WORDS(B_WORDS)) mem (
+`else
+  dual_port_byte_mem #(.MEM_BYTES(MEM_BYTES), .ADDR_WIDTH(ADDR_WIDTH), .RD_LATENCY(RD_LATENCY)) mem (
+`endif
+    .clk(clk), .rst_n(rst_n),
+`ifdef SLOW_MEM
+    .b_ready(mem_b_ready),
+`elsif RANDOM_MEM
+    .a_ready(mem_a_ready), .b_ready(mem_b_ready),
+`endif
+    .a_valid(ma_valid & (mem_a_ready | !WAITS)), .a_addr(ma_addr), .a_wdata(a_wdata), .a_wstrb(a_wstrb),
+    .a_rdata(ma_rdata), .a_rvalid(ma_rvalid),
+    .b_valid(mb_valid & (mem_b_ready | !WAITS)), .b_addr(mb_addr), .b_wdata(mb_wdata), .b_wstrb(mb_wstrb),
+    .b_rdata(mb_rdata), .b_rvalid(mb_rvalid)
+  );
+`ifdef SLOW_MEM
+  assign mem_a_ready = 1'b1;
+`elsif RANDOM_MEM
+`else
+  assign {mem_a_ready, mem_b_ready} = 2'b11;
+`endif
 
   sim_peripherals periph (
     .clk(clk), .periph_valid(periph_valid), .periph_addr(periph_addr),
@@ -92,7 +171,7 @@ module mrv_tb #(
   wire        rd_wen     = core.rf_wen;
   wire [4:0]  rd_addr    = core.rf_waddr;
   wire [31:0] rd_data    = core.rf_wdata;
-  // Stores complete in MEM, one stage before they retire
+  // Stores complete in MEM, some stages before they retire
   wire        store_done = core.instr_valid_mem && core.mem_wen_mem && core.lsu_done;
   wire [31:0] store_addr = core.alu_result_mem;
   wire [31:0] store_data = core.rs2_mem;
@@ -102,7 +181,14 @@ module mrv_tb #(
   // Every cycle either retires an instruction or is lost to one of these. What is left
   // over is lost to refetching after branches, jumps and traps (plus start-up).
   integer load_stalls = 0, store_stalls = 0, use_stalls = 0, div_stalls = 0;
-`ifdef HAS_LOAD_STALL  // pipelined cores (v1.1 and later)
+`ifdef HAS_LOAD_WAIT  // v1.6 and later: a load can hold up any instruction behind it
+  always @(posedge clk) if (rst_n) begin
+    if (core.load_wait || (core.port_wait && core.mem_ren_mem)) load_stalls = load_stalls + 1;
+    else if (core.port_wait) store_stalls = store_stalls + 1;
+    else if (core.div_wait) div_stalls  = div_stalls + 1;
+    else if (core.load_stall && !core.redirect) use_stalls = use_stalls + 1;
+  end
+`elsif HAS_LOAD_STALL  // pipelined cores (v1.1 and later)
   always @(posedge clk) if (rst_n) begin
     if (core.stall) begin
       if (core.mem_ren_mem)      load_stalls  = load_stalls + 1;
@@ -112,18 +198,24 @@ module mrv_tb #(
   end
 `endif
 
+  integer imisses = 0, dmisses = 0;  // instruction and load misses
+  always @(posedge clk) if (rst_n) begin
+    if (icache_miss) imisses = imisses + 1;
+    if (dcache_miss) dmisses = dmisses + 1;
+  end
+
   // ---------------- Timed regions ----------------
   // Programs mark the part worth measuring by writing to BENCH_ADDR (SW/Lib/mrv32_bench.h).
   // Both ends are taken when the marker store retires.
   localparam logic [31:0] BENCH_ADDR = 32'h10000030;
   integer region = 0;
-  integer r_cycles, r_retired, r_load, r_store, r_use, r_div;
+  integer r_cycles, r_retired, r_load, r_store, r_use, r_div, r_imiss, r_dmiss;
 
   task mark_region(input integer id);
     if (region != 0)
-      $display("\nMRV_REGION id=%0d cycles=%0d instret=%0d load=%0d store=%0d load_use=%0d div=%0d", region,
+      $display("\nMRV_REGION id=%0d cycles=%0d instret=%0d load=%0d store=%0d load_use=%0d div=%0d imiss=%0d dmiss=%0d", region,
                cycles - r_cycles, retired - r_retired, load_stalls - r_load, store_stalls - r_store,
-               use_stalls - r_use, div_stalls - r_div);
+               use_stalls - r_use, div_stalls - r_div, imisses - r_imiss, dmisses - r_dmiss);
     region    = id;
     r_cycles  = cycles;
     r_retired = retired;
@@ -131,11 +223,50 @@ module mrv_tb #(
     r_store   = store_stalls;
     r_use     = use_stalls;
     r_div     = div_stalls;
+    r_imiss   = imisses;
+    r_dmiss   = dmisses;
   endtask
 
+`ifdef HAS_READY  // v1.6 and later
+  // ---------------- Pipeline trace ----------------
+  // <cycle>|<region>|<address requested>|<PC in ID, EX, MEM, ..., WB>|<signals that decide what moves, data request, misses>
+  string  pipe_path;
+  integer pipe_fd = 0;
+  initial if ($value$plusargs("PIPE=%s", pipe_path)) pipe_fd = $fopen(pipe_path, "w");
+
+  task pipe_cell(input logic there, input logic [31:0] cell_pc);
+    if (there) $fwrite(pipe_fd, "%h ", cell_pc);
+    else       $fwrite(pipe_fd, "- ");
+  endtask
+
+  always @(posedge clk) if (rst_n && pipe_fd != 0) begin
+    $fwrite(pipe_fd, "%0d|%0d|", cycles, region);
+    pipe_cell(a_valid && a_ready, core.fetch.req_addr);
+    $fwrite(pipe_fd, "|");
+    pipe_cell(core.iv_if_id, core.pc_id);
+    pipe_cell(core.instr_valid_ex || core.illegal_ex, core.pc_ex);
+    pipe_cell(core.instr_valid_mem || core.illegal_mem, core.pc_mem);
+    for (int k = 1; k <= core.LOAD_STAGES; k++)
+      pipe_cell(core.mw_valid[k], core.mw_pc[k]);
+    pipe_cell(core.instr_valid_wb, core.pc_wb);
+    $fwrite(pipe_fd, "|%b%b%b%b%b%b%b%b%b%b\n", core.stall, core.load_stall, core.load_wait, core.redirect,
+            core.redirect || core.predict, core.fetch.deliver, core.trap,
+            b_valid && b_ready, icache_miss, dcache_miss);
+  end
+`endif
+
+  logic no_handler;
+`ifdef HAS_TRAPS
+  assign no_handler = (core.trap_vector == 32'd0);
+`else
+  assign no_handler = 1'b1;
+`endif
+
   // ---------------- Commit log ----------------
-  logic        st_pending = 0;
-  logic [31:0] st_addr, st_data, last_pc;
+  logic [99:0] st_queue [$];     // stores that have not retired yet: pc, address, data, strobes
+  logic [31:0] st_pc, st_addr, st_data, last_pc;
+  logic [3:0]  st_strb;
+  logic        st_pending;
   integer      st_size;
   integer      cycles = 0, retired = 0, idle = 0;
   logic        done = 0;
@@ -145,8 +276,8 @@ module mrv_tb #(
       done = 1;
       $fdisplay(log_fd, "END %s", reason);
       $fclose(log_fd);
-      $display("\nMRV_STATS cycles=%0d instret=%0d load=%0d store=%0d load_use=%0d div=%0d end=%s", cycles, retired,
-               load_stalls, store_stalls, use_stalls, div_stalls, reason);
+      $display("\nMRV_STATS cycles=%0d instret=%0d load=%0d store=%0d load_use=%0d div=%0d imiss=%0d dmiss=%0d end=%s", cycles, retired,
+               load_stalls, store_stalls, use_stalls, div_stalls, imisses, dmisses, reason);
       $finish;
     end
   endtask
@@ -157,6 +288,17 @@ module mrv_tb #(
 
     if (retire) begin
       retired = retired + 1;
+      st_pending = 0;
+      if (st_queue.size() > 0) begin
+        {st_pc, st_addr, st_data, st_strb} = st_queue[0];
+        st_pending = (st_pc == retire_pc);
+        if (st_pending) void'(st_queue.pop_front());
+        case (st_strb)
+          WSTRB_B: begin st_size = 1; st_data = {24'd0, st_data[7:0]};  end
+          WSTRB_H: begin st_size = 2; st_data = {16'd0, st_data[15:0]}; end
+          default: st_size = 4;
+        endcase
+      end
       $fwrite(log_fd, "%08x", retire_pc);
       if (rd_wen)     $fwrite(log_fd, " x%0d=%08x", rd_addr, rd_data);
       if (st_pending) $fwrite(log_fd, " mem%0d[%08x]=%08x", st_size, st_addr, st_data);
@@ -167,22 +309,13 @@ module mrv_tb #(
         finish_run($sformatf("tohost %0d", st_data));
       else if (retired > 1 && retire_pc == last_pc) finish_run("loop");
       else if (retired >= max_instrs) finish_run("limit");
-      last_pc    = retire_pc;
-      st_pending = 0;
+      last_pc = retire_pc;
     end
 
-    if (illegal_instr && stop_on_illegal != 0) finish_run("illegal");
+    if (illegal_instr && (stop_on_illegal == 1 || (stop_on_illegal == 2 && no_handler))) finish_run("illegal");
     else if (idle >= HANG_CYCLES)  finish_run("hang");
     else if (cycles >= max_cycles) finish_run("timeout");
 
-    if (store_done) begin
-      st_pending = 1;
-      st_addr    = store_addr;
-      case (store_strb)
-        WSTRB_B: begin st_size = 1; st_data = {24'd0, store_data[7:0]};  end
-        WSTRB_H: begin st_size = 2; st_data = {16'd0, store_data[15:0]}; end
-        default: begin st_size = 4; st_data = store_data;                end
-      endcase
-    end
+    if (store_done) st_queue.push_back({core.pc_mem, store_addr, store_data, store_strb});
   end
 endmodule

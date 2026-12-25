@@ -252,7 +252,7 @@ module mrv32_decode #(
             end
         end
 
-        OPCODE_MISCMEM: begin // FENCE: no-op (single in-order core, blocking LSU)
+        OPCODE_MISCMEM: begin // FENCE: no-op (single in-order core, memory accesses stay in order)
             alusrc = 1'b1;
             unsupported_instr = (funct3 != 3'b000);
         end

@@ -1,0 +1,199 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1040" font-family="system-ui, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" fill="#191919">
+<title>MRV32 v1.6 block diagram</title>
+<!-- Drawn by hand after mrv32_core.sv. data-module names the RTL module of a block. -->
+<defs>
+<marker id="ad" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="#4a4a4a"/></marker>
+<marker id="af" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="#257de0"/></marker>
+<marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="#d1431f"/></marker>
+<marker id="am" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="#008a6e"/></marker>
+</defs><rect width="1600" height="1040" fill="#ffffff"/>
+<text x="20" y="34" font-size="20" font-weight="700">MRV32 v1.6</text><text x="140" y="34" fill="#5c5c5c">RV32I, in order, seven stages with the default LOAD_STAGES = 2</text>
+<polyline points="640,29 674,29" fill="none" stroke="#4a4a4a" stroke-width="1.8" marker-end="url(#ad)"/>
+<text x="682" y="33" text-anchor="start" font-size="12" fill="#5c5c5c" stroke="#ffffff" stroke-width="4" paint-order="stroke" stroke-linejoin="round">instruction and data</text>
+<polyline points="834.0,29 868.0,29" fill="none" stroke="#257de0" stroke-width="1.8" marker-end="url(#af)"/>
+<text x="876.0" y="33" text-anchor="start" font-size="12" fill="#5c5c5c" stroke="#ffffff" stroke-width="4" paint-order="stroke" stroke-linejoin="round">forwarding and write back</text>
+<polyline points="1061.0,29 1095.0,29" fill="none" stroke="#d1431f" stroke-width="1.8" marker-end="url(#ar)"/>
+<text x="1103.0" y="33" text-anchor="start" font-size="12" fill="#5c5c5c" stroke="#ffffff" stroke-width="4" paint-order="stroke" stroke-linejoin="round">prediction and redirect</text>
+<polyline points="1274.8,29 1308.8,29" fill="none" stroke="#008a6e" stroke-width="1.8" marker-end="url(#am)"/>
+<text x="1316.8" y="33" text-anchor="start" font-size="12" fill="#5c5c5c" stroke="#ffffff" stroke-width="4" paint-order="stroke" stroke-linejoin="round">memory</text>
+<rect x="1376.3999999999999" y="20" width="30" height="18" rx="4" fill="none" stroke="#4a4a4a" stroke-width="1.5" stroke-dasharray="6 4"/>
+<text x="1414.3999999999999" y="33" text-anchor="start" font-size="12" fill="#5c5c5c" stroke="#ffffff" stroke-width="4" paint-order="stroke" stroke-linejoin="round">optional</text>
+<rect x="12" y="56" width="1576" height="692" rx="10" fill="#f7f7f7" stroke="#b5b5b5"/>
+<rect x="20" y="64" width="246" height="28" rx="5" fill="#e4e9f0"/><text x="143.0" y="83" text-anchor="middle"><tspan font-weight="700">IF</tspan>  fetch</text>
+<rect x="274" y="64" width="302" height="28" rx="5" fill="#e4e9f0"/><text x="425.0" y="83" text-anchor="middle"><tspan font-weight="700">ID</tspan>  decode, read registers</text>
+<rect x="584" y="64" width="282" height="28" rx="5" fill="#e4e9f0"/><text x="725.0" y="83" text-anchor="middle"><tspan font-weight="700">EX</tspan>  execute</text>
+<rect x="874" y="64" width="292" height="28" rx="5" fill="#e4e9f0"/><text x="1020.0" y="83" text-anchor="middle"><tspan font-weight="700">MEM</tspan>  memory request, branches</text>
+<rect x="1174" y="64" width="112" height="28" rx="5" fill="#e4e9f0"/><text x="1230.0" y="83" text-anchor="middle"><tspan font-weight="700">M1</tspan></text>
+<rect x="1294" y="64" width="112" height="28" rx="5" fill="#e4e9f0"/><text x="1350.0" y="83" text-anchor="middle"><tspan font-weight="700">M2</tspan>  load data</text>
+<rect x="1414" y="64" width="166" height="28" rx="5" fill="#e4e9f0"/><text x="1497.0" y="83" text-anchor="middle"><tspan font-weight="700">WB</tspan>  write back</text>
+<rect x="266" y="185" width="8" height="435" rx="2" fill="#9aa3ae"/>
+<rect x="576" y="185" width="8" height="435" rx="2" fill="#9aa3ae"/>
+<rect x="866" y="185" width="8" height="435" rx="2" fill="#9aa3ae"/>
+<rect x="1166" y="185" width="8" height="435" rx="2" fill="#9aa3ae"/>
+<rect x="1286" y="185" width="8" height="435" rx="2" fill="#9aa3ae"/>
+<rect x="1406" y="185" width="8" height="435" rx="2" fill="#9aa3ae"/>
+<polyline points="1000,200 1000,155 250,155 250,315 232,315" fill="none" stroke="#d1431f" stroke-width="1.8" marker-end="url(#ar)"/>
+<text x="620" y="150" text-anchor="middle" font-size="12" fill="#d1431f" stroke="#ffffff" stroke-width="4" paint-order="stroke" stroke-linejoin="round">redirect: misprediction or trap. Flushes IF, ID and EX and fetches from the right address</text>
+<polyline points="1090,200 1090,120 135,120 135,198" fill="none" stroke="#d1431f" stroke-width="1.8" marker-end="url(#ar)"/>
+<text x="620" y="115" text-anchor="middle" font-size="12" fill="#d1431f" stroke="#ffffff" stroke-width="4" paint-order="stroke" stroke-linejoin="round">outcome of branches and jumps, to update the BTB</text>
+<polyline points="135,250 135,288" fill="none" stroke="#d1431f" stroke-width="1.8" marker-end="url(#ar)"/>
+<text x="142" y="274" text-anchor="start" font-size="12" fill="#d1431f" stroke="#ffffff" stroke-width="4" paint-order="stroke" stroke-linejoin="round">predicted target</text>
+<polyline points="60,340 60,798" fill="none" stroke="#008a6e" stroke-width="1.8" marker-end="url(#am)"/>
+<polyline points="190,800 190,472" fill="none" stroke="#008a6e" stroke-width="1.8" marker-end="url(#am)"/>
+<polyline points="230,430 266,430" fill="none" stroke="#4a4a4a" stroke-width="1.8"/>
+<g data-module="mrv32_btb"><rect x="40" y="200" width="190" height="50" rx="6" fill="#ffffff" stroke="#4a4a4a" stroke-width="1.5"/>
+<text x="135.0" y="222" text-anchor="middle" font-weight="600">BTB</text>
+<text x="135.0" y="238" text-anchor="middle" font-size="12" fill="#5c5c5c">16 entries</text>
+</g>
+<g data-module="mrv32_fetch"><rect x="40" y="290" width="190" height="50" rx="6" fill="#ffffff" stroke="#4a4a4a" stroke-width="1.5"/>
+<text x="135.0" y="312" text-anchor="middle" font-weight="600">Next address</text>
+<text x="135.0" y="328" text-anchor="middle" font-size="12" fill="#5c5c5c">redirect, BTB or +4</text>
+</g>
+<g data-module="mrv32_fetch"><rect x="90" y="390" width="140" height="80" rx="6" fill="#ffffff" stroke="#4a4a4a" stroke-width="1.5"/>
+<text x="160.0" y="419" text-anchor="middle" font-weight="600">Fetch buffer</text>
+<text x="160.0" y="435" text-anchor="middle" font-size="12" fill="#5c5c5c">4 instructions</text>
+<text x="160.0" y="451" text-anchor="middle" font-size="12" fill="#5c5c5c">and their PCs</text>
+</g>
+<polyline points="890,470 890,640 690,640 690,512" fill="none" stroke="#257de0" stroke-width="1.8" marker-end="url(#af)"/>
+<circle cx="890" cy="470" r="3.5" fill="#4a4a4a"/>
+<polyline points="1190,470 1190,660 665,660 665,512" fill="none" stroke="#257de0" stroke-width="1.8" marker-end="url(#af)"/>
+<polyline points="665,660 500,660 500,522" fill="none" stroke="#257de0" stroke-width="1.8" marker-end="url(#af)"/>
+<circle cx="665" cy="660" r="3.5" fill="#257de0"/>
+<circle cx="1190" cy="470" r="3.5" fill="#4a4a4a"/>
+<polyline points="1308,470 1308,680 470,680 470,522" fill="none" stroke="#257de0" stroke-width="1.8" marker-end="url(#af)"/>
+<circle cx="1308" cy="470" r="3.5" fill="#4a4a4a"/>
+<polyline points="1424,585 1424,700 640,700 640,512" fill="none" stroke="#257de0" stroke-width="1.8" marker-end="url(#af)"/>
+<circle cx="1424" cy="585" r="3.5" fill="#4a4a4a"/>
+<polyline points="1505,612 1505,722 296,722 296,355 328,355" fill="none" stroke="#257de0" stroke-width="1.8" marker-end="url(#af)"/>
+<polyline points="296,475 318,475" fill="none" stroke="#257de0" stroke-width="1.8" marker-end="url(#af)"/>
+<circle cx="296" cy="475" r="3.5" fill="#257de0"/>
+<text x="780" y="636" text-anchor="middle" font-size="12" fill="#257de0" stroke="#ffffff" stroke-width="4" paint-order="stroke" stroke-linejoin="round">ALU result in MEM</text>
+<text x="1040" y="656" text-anchor="middle" font-size="12" fill="#257de0" stroke="#ffffff" stroke-width="4" paint-order="stroke" stroke-linejoin="round">result in M1</text>
+<text x="1040" y="676" text-anchor="middle" font-size="12" fill="#257de0" stroke="#ffffff" stroke-width="4" paint-order="stroke" stroke-linejoin="round">result in M2</text>
+<text x="1040" y="696" text-anchor="middle" font-size="12" fill="#257de0" stroke="#ffffff" stroke-width="4" paint-order="stroke" stroke-linejoin="round">load data in WB</text>
+<text x="1040" y="718" text-anchor="middle" font-size="12" fill="#257de0" stroke="#ffffff" stroke-width="4" paint-order="stroke" stroke-linejoin="round">write back</text>
+<polyline points="274,230 318,230" fill="none" stroke="#4a4a4a" stroke-width="1.8" marker-end="url(#ad)"/>
+<polyline points="435,260 435,318" fill="none" stroke="#4a4a4a" stroke-width="1.8" marker-end="url(#ad)"/>
+<text x="442" y="294" text-anchor="start" font-size="12" fill="#5c5c5c" stroke="#ffffff" stroke-width="4" paint-order="stroke" stroke-linejoin="round">rs1, rs2</text>
+<polyline points="435,390 435,428" fill="none" stroke="#4a4a4a" stroke-width="1.8" marker-end="url(#ad)"/>
+<polyline points="540,230 576,230" fill="none" stroke="#4a4a4a" stroke-width="1.8"/>
+<polyline points="540,475 576,475" fill="none" stroke="#4a4a4a" stroke-width="1.8"/>
+<g data-module="mrv32_decode"><rect x="320" y="200" width="220" height="60" rx="6" fill="#ffffff" stroke="#4a4a4a" stroke-width="1.5"/>
+<text x="430.0" y="227" text-anchor="middle" font-weight="600">Decoder</text>
+<text x="430.0" y="243" text-anchor="middle" font-size="12" fill="#5c5c5c">and immediate (mrv32_imm_gen)</text>
+</g>
+<g data-module="mrv32_regfile"><rect x="330" y="320" width="210" height="70" rx="6" fill="#ffffff" stroke="#4a4a4a" stroke-width="1.5"/>
+<text x="435.0" y="344" text-anchor="middle" font-weight="600">Register file</text>
+<text x="435.0" y="360" text-anchor="middle" font-size="12" fill="#5c5c5c">32 × 32 bits</text>
+<text x="435.0" y="376" text-anchor="middle" font-size="12" fill="#5c5c5c">2 read ports, 1 write port</text>
+</g>
+<g data-module="mrv32_hzdu"><rect x="320" y="430" width="220" height="90" rx="6" fill="#ffffff" stroke="#4a4a4a" stroke-width="1.5"/>
+<text x="430.0" y="456" text-anchor="middle" font-weight="600">Operands and hazards</text>
+<text x="430.0" y="472" text-anchor="middle" font-size="12" fill="#5c5c5c">newest value, or the stage</text>
+<text x="430.0" y="488" text-anchor="middle" font-size="12" fill="#5c5c5c">EX must take it from,</text>
+<text x="430.0" y="504" text-anchor="middle" font-size="12" fill="#5c5c5c">or not ready: wait in ID</text>
+</g>
+<polyline points="584,225 618,225" fill="none" stroke="#4a4a4a" stroke-width="1.8" marker-end="url(#ad)"/>
+<polyline points="584,470 608,470" fill="none" stroke="#4a4a4a" stroke-width="1.8" marker-end="url(#ad)"/>
+<polyline points="720,470 758,470" fill="none" stroke="#4a4a4a" stroke-width="1.8" marker-end="url(#ad)"/>
+<polyline points="850,470 866,470" fill="none" stroke="#4a4a4a" stroke-width="1.8"/>
+<polyline points="850,225 866,225" fill="none" stroke="#4a4a4a" stroke-width="1.8"/>
+<polyline points="720,495 738,495 738,585 866,585" fill="none" stroke="#4a4a4a" stroke-width="1.8"/>
+<text x="804" y="580" text-anchor="middle" font-size="12" fill="#5c5c5c" stroke="#ffffff" stroke-width="4" paint-order="stroke" stroke-linejoin="round">store data</text>
+<polyline points="665,430 665,385 738,385" fill="none" stroke="#4a4a4a" stroke-width="1.8" marker-end="url(#ad)"/>
+<g data-module="mrv32_core"><rect x="620" y="200" width="230" height="50" rx="6" fill="#ffffff" stroke="#4a4a4a" stroke-width="1.5"/>
+<text x="735.0" y="222" text-anchor="middle" font-weight="600">Two adders</text>
+<text x="735.0" y="238" text-anchor="middle" font-size="12" fill="#5c5c5c">branch target, return address</text>
+</g>
+<g data-module="mrv32_core"><rect x="610" y="430" width="110" height="80" rx="6" fill="#ffffff" stroke="#4a4a4a" stroke-width="1.5"/>
+<text x="665.0" y="451" text-anchor="middle" font-weight="600">Operand</text>
+<text x="665.0" y="467" text-anchor="middle" font-size="12" fill="#5c5c5c">register, PC,</text>
+<text x="665.0" y="483" text-anchor="middle" font-size="12" fill="#5c5c5c">immediate or</text>
+<text x="665.0" y="499" text-anchor="middle" font-size="12" fill="#5c5c5c">forwarded</text>
+</g>
+<g data-module="mrv32_alu"><rect x="760" y="430" width="90" height="80" rx="6" fill="#ffffff" stroke="#4a4a4a" stroke-width="1.5"/>
+<text x="805.0" y="475" text-anchor="middle" font-weight="600">ALU</text>
+</g>
+<polyline points="874,230 908,230" fill="none" stroke="#4a4a4a" stroke-width="1.8" marker-end="url(#ad)"/>
+<polyline points="874,315 908,315" fill="none" stroke="#4a4a4a" stroke-width="1.8" marker-end="url(#ad)"/>
+<polyline points="874,470 1018,470" fill="none" stroke="#4a4a4a" stroke-width="1.8" marker-end="url(#ad)"/>
+<polyline points="874,585 908,585" fill="none" stroke="#4a4a4a" stroke-width="1.8" marker-end="url(#ad)"/>
+<polyline points="1020,290 1020,262" fill="none" stroke="#4a4a4a" stroke-width="1.8" marker-end="url(#ad)"/>
+<text x="1027" y="281" text-anchor="start" font-size="12" fill="#5c5c5c" stroke="#ffffff" stroke-width="4" paint-order="stroke" stroke-linejoin="round">trap</text>
+<polyline points="1100,340 1100,433" fill="none" stroke="#4a4a4a" stroke-width="1.8" marker-end="url(#ad)"/>
+<polyline points="1050,385 1064,385 1064,433" fill="none" stroke="#4a4a4a" stroke-width="1.8" marker-end="url(#ad)"/>
+<polyline points="1140,470 1166,470" fill="none" stroke="#4a4a4a" stroke-width="1.8"/>
+<g data-module="mrv32_bru"><rect x="910" y="200" width="230" height="60" rx="6" fill="#ffffff" stroke="#4a4a4a" stroke-width="1.5"/>
+<text x="1025.0" y="227" text-anchor="middle" font-weight="600">Branch check</text>
+<text x="1025.0" y="243" text-anchor="middle" font-size="12" fill="#5c5c5c">condition, compare with prediction</text>
+</g>
+<g data-module="mrv32_csr"><rect x="910" y="290" width="230" height="50" rx="6" fill="#ffffff" stroke="#4a4a4a" stroke-width="1.5" stroke-dasharray="6 4"/>
+<text x="1025.0" y="312" text-anchor="middle" font-weight="600">CSR file and traps</text>
+<text x="1025.0" y="328" text-anchor="middle" font-size="12" fill="#5c5c5c">_zicsr</text>
+</g>
+<g data-module="mrv32_mul mrv32_div"><rect x="740" y="362" width="310" height="46" rx="6" fill="#ffffff" stroke="#4a4a4a" stroke-width="1.5" stroke-dasharray="6 4"/>
+<text x="895.0" y="382" text-anchor="middle" font-weight="600">Multiplier (EX, MEM), divider (MEM)</text>
+<text x="895.0" y="398" text-anchor="middle" font-size="12" fill="#5c5c5c">_m</text>
+</g>
+<g data-module="mrv32_core"><rect x="1020" y="435" width="120" height="70" rx="6" fill="#ffffff" stroke="#4a4a4a" stroke-width="1.5"/>
+<text x="1080.0" y="467" text-anchor="middle" font-weight="600">Result</text>
+<text x="1080.0" y="483" text-anchor="middle" font-size="12" fill="#5c5c5c">one of them</text>
+</g>
+<polyline points="1040,585 1058,585" fill="none" stroke="#4a4a4a" stroke-width="1.8" marker-end="url(#ad)"/>
+<polyline points="975,610 975,798" fill="none" stroke="#008a6e" stroke-width="1.8" marker-end="url(#am)"/>
+<polyline points="1110,610 1110,770 1505,770 1505,798" fill="none" stroke="#4a4a4a" stroke-width="1.8" marker-end="url(#ad)"/>
+<polyline points="1350,800 1350,612" fill="none" stroke="#008a6e" stroke-width="1.8" marker-end="url(#am)"/>
+<g data-module="mrv32_lsu"><rect x="910" y="560" width="130" height="50" rx="6" fill="#ffffff" stroke="#4a4a4a" stroke-width="1.5"/>
+<text x="975.0" y="582" text-anchor="middle" font-weight="600">LSU</text>
+<text x="975.0" y="598" text-anchor="middle" font-size="12" fill="#5c5c5c">request</text>
+</g>
+<g data-module="mrv32_periph_decoder"><rect x="1060" y="560" width="96" height="50" rx="6" fill="#ffffff" stroke="#4a4a4a" stroke-width="1.5"/>
+<text x="1108.0" y="582" text-anchor="middle" font-weight="600">Decoder</text>
+<text x="1108.0" y="598" text-anchor="middle" font-size="12" fill="#5c5c5c">peripherals</text>
+</g>
+<polyline points="1174,470 1286,470" fill="none" stroke="#4a4a4a" stroke-width="1.8"/>
+<polyline points="1294,470 1406,470" fill="none" stroke="#4a4a4a" stroke-width="1.8"/>
+<polyline points="1398,585 1406,585" fill="none" stroke="#4a4a4a" stroke-width="1.8"/>
+<text x="1250" y="462" text-anchor="middle" font-size="12" fill="#5c5c5c" stroke="#ffffff" stroke-width="4" paint-order="stroke" stroke-linejoin="round">results</text>
+<g data-module="mrv32_lsu"><rect x="1318" y="560" width="80" height="50" rx="6" fill="#ffffff" stroke="#4a4a4a" stroke-width="1.5"/>
+<text x="1358.0" y="582" text-anchor="middle" font-weight="600">LSU</text>
+<text x="1358.0" y="598" text-anchor="middle" font-size="12" fill="#5c5c5c">align</text>
+</g>
+<polyline points="1414,470 1448,470" fill="none" stroke="#4a4a4a" stroke-width="1.8" marker-end="url(#ad)"/>
+<polyline points="1414,585 1448,585" fill="none" stroke="#4a4a4a" stroke-width="1.8" marker-end="url(#ad)"/>
+<g data-module="mrv32_wb"><rect x="1450" y="440" width="115" height="170" rx="6" fill="#ffffff" stroke="#4a4a4a" stroke-width="1.5"/>
+<text x="1507.5" y="514" text-anchor="middle" font-weight="600">Write back</text>
+<text x="1507.5" y="530" text-anchor="middle" font-size="12" fill="#5c5c5c">result or</text>
+<text x="1507.5" y="546" text-anchor="middle" font-size="12" fill="#5c5c5c">load data</text>
+</g>
+<polyline points="110,870 110,908" fill="none" stroke="#008a6e" stroke-width="1.8" marker-end="url(#am)"/>
+<polyline points="170,910 170,872" fill="none" stroke="#008a6e" stroke-width="1.8" marker-end="url(#am)"/>
+<polyline points="1080,870 1080,908" fill="none" stroke="#008a6e" stroke-width="1.8" marker-end="url(#am)"/>
+<polyline points="1250,910 1250,872" fill="none" stroke="#008a6e" stroke-width="1.8" marker-end="url(#am)"/>
+<text x="68" y="770" text-anchor="start" font-size="12" fill="#008a6e" stroke="#ffffff" stroke-width="4" paint-order="stroke" stroke-linejoin="round">port A: address</text>
+<text x="198" y="770" text-anchor="start" font-size="12" fill="#008a6e" stroke="#ffffff" stroke-width="4" paint-order="stroke" stroke-linejoin="round">instruction</text>
+<text x="983" y="770" text-anchor="start" font-size="12" fill="#008a6e" stroke="#ffffff" stroke-width="4" paint-order="stroke" stroke-linejoin="round">port B: loads, stores</text>
+<text x="1343" y="790" text-anchor="end" font-size="12" fill="#008a6e" stroke="#ffffff" stroke-width="4" paint-order="stroke" stroke-linejoin="round">load data</text>
+<text x="178" y="895" text-anchor="start" font-size="12" fill="#008a6e" stroke="#ffffff" stroke-width="4" paint-order="stroke" stroke-linejoin="round">line</text>
+<text x="1258" y="895" text-anchor="start" font-size="12" fill="#008a6e" stroke="#ffffff" stroke-width="4" paint-order="stroke" stroke-linejoin="round">line</text>
+<text x="1072" y="895" text-anchor="end" font-size="12" fill="#008a6e" stroke="#ffffff" stroke-width="4" paint-order="stroke" stroke-linejoin="round">missed loads, all stores</text>
+<g data-module="mrv32_cache mrv32_cache_ram"><rect x="30" y="800" width="230" height="70" rx="6" fill="#eef8f5" stroke="#008a6e" stroke-width="1.5" stroke-dasharray="6 4"/>
+<text x="145.0" y="832" text-anchor="middle" font-weight="600">Instruction cache</text>
+<text x="145.0" y="848" text-anchor="middle" font-size="12" fill="#5c5c5c">2 KB, 2 ways, 16-byte lines</text>
+</g>
+<g data-module="mrv32_cache mrv32_cache_ram"><rect x="910" y="800" width="490" height="70" rx="6" fill="#eef8f5" stroke="#008a6e" stroke-width="1.5" stroke-dasharray="6 4"/>
+<text x="1155.0" y="824" text-anchor="middle" font-weight="600">Data cache</text>
+<text x="1155.0" y="840" text-anchor="middle" font-size="12" fill="#5c5c5c">same module, 2 KB, 2 ways, write-through</text>
+<text x="1155.0" y="856" text-anchor="middle" font-size="12" fill="#5c5c5c">loads that hit take 2 cycles, as the pipeline expects</text>
+</g>
+<g data-module="dual_port_byte_mem slow_mem random_mem"><rect x="30" y="910" width="1370" height="54" rx="6" fill="#eef8f5" stroke="#008a6e" stroke-width="1.5"/>
+<text x="715.0" y="934" text-anchor="middle" font-weight="600">Memory (simulation model)</text>
+<text x="715.0" y="950" text-anchor="middle" font-size="12" fill="#5c5c5c">Ideal: 2 cycles, both ports at once. Slow: 10 cycles, one request at a time</text>
+</g>
+<g data-module=""><rect x="1430" y="800" width="150" height="70" rx="6" fill="#ffffff" stroke="#4a4a4a" stroke-width="1.5"/>
+<text x="1505.0" y="832" text-anchor="middle" font-weight="600">Peripherals</text>
+<text x="1505.0" y="848" text-anchor="middle" font-size="12" fill="#5c5c5c">UART, TOHOST</text>
+</g>
+<text x="20" y="1000" text-anchor="start" font-size="12" fill="#5c5c5c">Grey bars are pipeline registers. The whole pipeline up to MEM waits when the memory is not ready, a load in M2 has no data yet, or a division is running; M1 and M2 wait only for load data.</text>
+<text x="20" y="1020" text-anchor="start" font-size="12" fill="#5c5c5c">v1.6 is RV32I only. _zicsr and _m add the optional blocks inside the core. The caches are outside it and optional. Without them, the ports connect to the memory directly.</text>
+</svg>

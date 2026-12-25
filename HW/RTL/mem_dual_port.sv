@@ -61,7 +61,8 @@ module dual_port_byte_mem #(
     assign a_rvalid = a_valid_pipe[RD_LATENCY-1];
 
     // ---------------- Port B (data) ----------------
-    logic [ADDR_WIDTH-1:0] b_addr_pipe [0:RD_LATENCY-1];
+    // Reads the memory when the request arrives, so that a later store cannot change the result
+    logic [31:0]           b_data_pipe [0:RD_LATENCY-1];
     logic                  b_valid_pipe [0:RD_LATENCY-1];
     logic                  b_is_write_pipe [0:RD_LATENCY-1];
 
@@ -69,16 +70,16 @@ module dual_port_byte_mem #(
     always_ff @(posedge clk or negedge rst_n) begin
         if (!rst_n) begin
             for (bi = 0; bi < RD_LATENCY; bi = bi + 1) begin
-                b_addr_pipe[bi]     <= '0;
+                b_data_pipe[bi]     <= '0;
                 b_valid_pipe[bi]    <= 1'b0;
                 b_is_write_pipe[bi] <= 1'b0;
             end
         end else begin
-            b_addr_pipe[0]     <= b_addr;
+            b_data_pipe[0]     <= {mem[b_addr+3], mem[b_addr+2], mem[b_addr+1], mem[b_addr]};
             b_valid_pipe[0]    <= b_valid;
             b_is_write_pipe[0] <= b_valid && (b_wstrb != WSTRB_NONE);
             for (bi = 1; bi < RD_LATENCY; bi = bi + 1) begin
-                b_addr_pipe[bi]     <= b_addr_pipe[bi-1];
+                b_data_pipe[bi]     <= b_data_pipe[bi-1];
                 b_valid_pipe[bi]    <= b_valid_pipe[bi-1];
                 b_is_write_pipe[bi] <= b_is_write_pipe[bi-1];
             end
@@ -91,11 +92,7 @@ module dual_port_byte_mem #(
         end
     end
 
-    logic [31:0] b_word;
-    assign b_word = {mem[b_addr_pipe[RD_LATENCY-1]+3], mem[b_addr_pipe[RD_LATENCY-1]+2],
-                      mem[b_addr_pipe[RD_LATENCY-1]+1], mem[b_addr_pipe[RD_LATENCY-1]+0]};
-
-    assign b_rdata  = b_word;
+    assign b_rdata  = b_data_pipe[RD_LATENCY-1];
     assign b_rvalid = b_valid_pipe[RD_LATENCY-1] && !b_is_write_pipe[RD_LATENCY-1];
 
     // Preload
