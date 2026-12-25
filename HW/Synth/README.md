@@ -23,7 +23,7 @@ make timing                                 # table of all results so far
 make timing BENCH=build/reports/<file>.json # ... combined with the cycles of a multi-core benchmark run
 make gatesim CORES=v1.3 PERIOD=5.0          # compare a netlist with its RTL (run `make test` first)
 make synth CORES=v1.6_zicsr_m PERIOD=4.5    # with extensions; before v1.6: v1.31b is without Zicsr, v1.5i without M
-make synth CORES=cache_2k2w PERIOD=4.5      # a cache of the working copy on its own: 2 KB, 2 ways
+make synth CORES=cache_2k2w PERIOD=4.5      # a cache of the working copy on its own: 2 KB, 2 ways (dcache_2k2w: data cache, with prefetching)
 ```
 
 Results go to `build/flow/<core>-<period>ns/`. `PERIOD` is the target clock period in ns. The tools stop optimising once
@@ -77,11 +77,17 @@ clock tree, 4.5 ns target:
 | 1 way | 221 MHz | 0.073 mm² | 0.419 mm² | 0.493 mm² |
 | **2 ways** (default) | 222 MHz | 0.084 mm² | 0.419 mm² | 0.503 mm² |
 | 4 ways | 221 MHz | 0.092 mm² | 0.722 mm² | 0.814 mm² |
+| v1.7, 2 ways, instructions | 223 MHz | 0.089 mm² | 0.419 mm² | 0.508 mm² |
+| v1.7, 2 ways, data | 215 MHz | 0.109 mm² | 0.419 mm² | 0.528 mm² |
+
+The first three are the cache of v1.6 and v1.61.
+
 
 - The caches are about as fast as the core (222 MHz with the same target), so they should not slow it down.
 - One cache is about 3.5 times as large as the plain core, nearly all of it SRAM.
 - Four ways need a block twice as wide, and 2 KB fill only half of it.
-- The timing limits are the other side of those of the core: requests arrive 80% into the cycle, answers must be ready 20% into
+- The v1.7 data cache is limited by a store: comparing the tag and then writing the block in the same cycle.
+- The timing limits are the other side of those of the core: requests arrive 80% into the cycle (60% for the data cache of v1.7, because the core sends those almost directly from registers: 47% measured), answers must be ready 20% into
   the next one. The block takes the address at the rising clock edge and has the data 0.4 to 0.5 ns after the falling one.
 - Only an estimate: the power connections of the block are left out (`cache_pdn.tcl`), and core and caches were not placed together.
 

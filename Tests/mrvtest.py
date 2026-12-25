@@ -265,6 +265,8 @@ def build_core(core, args):
         defines.append("-DHAS_SKIP")
     if caches:
         srcs[1:1] = [d / "mrv32_cache_ram.sv", d / "mrv32_cache.sv"]
+        if "m_last" in srcs[2].read_text():
+            defines.append("-DHAS_BURST")
         defines += [f"-D{kind.upper()}CACHE_{what}={n}" for kind, cache in caches.items() for what, n in zip(("BYTES", "WAYS"), cache)]
     if params:
         defines.append(f"-DCORE_PARAMS={params}")

@@ -77,12 +77,12 @@ reference simulator Spike, which takes several minutes.
 |---|---|
 | `v1.6` | RV32I |
 | `v1.6_zicsr_m` | with CSRs and traps, and multiplication and division (also separately: `v1.6_zicsr`, `v1.6_m`) |
-| `v1.6+i2k+d2k` | with a 2 KB instruction and a 2 KB data cache |
+| `v1.7+i2k+d2k` | with a 2 KB instruction and a 2 KB data cache |
 
 Caches only make sense with a slow memory. To see what they bring:
 
 ```bash
-make test SUITE=benchmarks CORES="v1.6 v1.6+i2k+d2k" ARGS=--slow-memory
+make test SUITE=benchmarks CORES="v1.7 v1.7+i2k+d2k" ARGS=--slow-memory
 ```
 
 ### Where to read more
@@ -167,6 +167,12 @@ make test SUITE=benchmarks CORES="v1.6 v1.6+i2k+d2k" ARGS=--slow-memory
 
 - v1.6 plus one addition: a taken branch over a single instruction drops that instruction instead of restarting fetch
 - 1.04x fewer cycles on average, up to 1.19x with software multiplication, for almost no area
+
+### RTL v1.7 – Write Buffer and Prefetching
+
+- The data cache collects stores to a line and writes them together, and fetches the next line of an array before it is needed
+- 1.18x fewer cycles on average on a memory that takes 10 cycles per request (`memcpy` 1.91x), 1.29x with 20 cycles
+- `make cachetest` tests the cache on its own with random requests
 
 See `HW/RTL/README.md` for the details of each version and `Tests/README.md` for running the tests.
 

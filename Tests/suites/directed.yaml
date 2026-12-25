@@ -135,6 +135,55 @@ tests:
 
   # Unsupported instructions must stop the core. The frozen snapshots have known bugs here.
   # ebreak is a real instruction from v1.2 on (tested in the csr suite)
+  # Walks through an array, which makes a data cache prefetch the next lines, and stores to
+  # pseudo-random places in this line and the next three at the same time. Every step loads
+  # words that may be cached, on their way, in the write buffer or only in the memory
+  - name: prefetch_stores
+    expect: loop
+    asm: |
+      li    x10, 0x18000
+      li    x5, 0x2545F491
+      li    x15, 0
+      li    x9, 3           # rounds over the same 2 KiB
+      round:
+      li    x8, 128
+      mv    x11, x10
+      next:
+      slli  x6, x5, 13
+      xor   x5, x5, x6
+      srli  x6, x5, 17
+      xor   x5, x5, x6
+      slli  x6, x5, 5
+      xor   x5, x5, x6
+      andi  x7, x5, 0x3c    # a word in the next 64 bytes
+      add   x12, x11, x7
+      srli  x13, x5, 8
+      andi  x13, x13, 0x3f  # a byte in them
+      add   x13, x11, x13
+      lw    x1, 0(x11)
+      sw    x5, 0(x12)
+      lw    x2, 12(x11)
+      sb    x8, 0(x13)
+      lw    x3, 0(x12)
+      lbu   x4, 0(x13)
+      add   x15, x15, x1
+      xor   x15, x15, x2
+      add   x15, x15, x3
+      xor   x15, x15, x4
+      sw    x15, 4(x11)     # stores in a row: merged or not
+      sh    x15, 8(x11)
+      sb    x15, 11(x11)
+      andi  x7, x5, 7
+      bnez  x7, 1f
+      lw    x2, 32(x11)     # now and then, ahead of the walk
+      add   x15, x15, x2
+      1: addi x11, x11, 16
+      addi  x8, x8, -1
+      bnez  x8, next
+      addi  x9, x9, -1
+      bnez  x9, round
+      1: j 1b
+
   # Branches over exactly one instruction (the core drops it instead of refetching), with random
   # directions: all kinds of instructions in between, results used right away or not at all, and
   # jumps straight to the instruction that can be dropped
