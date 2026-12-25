@@ -4,6 +4,7 @@
 #   make test SUITE=benchmarks         run one suite
 #   make test CORES="v1.0 work"        compare core versions
 #   make memtest                       random and directed tests on memories with other timings
+#   make cachetest [SEED=2]            random requests to the cache alone
 #   make run PROG=dotprod              run one program (name or path)
 #   make run PROG=x.c REF=spike        ... compared with Spike instead of the ISS (CSRs, traps)
 #   make sim PROG=x.c                  just run a program on the RTL and show what it prints
@@ -35,7 +36,7 @@ SPIKE_JOBS ?= 3
 # What a suite needs before it can run
 NEEDS := $(if $(filter all rv32ui rv32um rv32mi,$(SUITE)),riscv-tests) $(if $(SPIKE),,$(if $(filter iss,$(REF)),,spike))
 
-.PHONY: help test memtest run sim pipeline wave suites riscv-tests spike synth pnr gatesim timing clean
+.PHONY: help test memtest cachetest run sim pipeline wave suites riscv-tests spike synth pnr gatesim timing clean
 
 help:
 	@sed -n 's/^#   //p' Makefile
@@ -48,6 +49,10 @@ memtest: SHELL := /bin/bash -o pipefail
 memtest: $(if $(SPIKE),,$(if $(filter iss,$(REF)),,spike))
 	set -e; for memory in "--mem-latency 1" "--mem-latency 5" --random-memory "--slow-memory 6"; do \
 	  echo "== $$memory"; $(RUN) directed random $(CORE_FLAGS) $(ARGS) $$memory | tail -1; done
+
+# The cache alone, with random requests
+cachetest:
+	@Tests/cachetest.sh $(SEED)
 
 run: $(if $(SPIKE),,$(if $(filter iss,$(REF)),,spike))
 	$(if $(PROG),,$(error usage: make run PROG=<name or path>))

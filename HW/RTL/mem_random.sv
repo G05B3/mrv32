@@ -7,6 +7,7 @@
 //   between 2 and MAX_LATENCY cycles, and about half of them the shortest. Answers stay in order.
 //   The ready signals are low in about a quarter of the cycles, for cores that have them (v1.6 on).
 //   With A_WORDS or B_WORDS > 1, a read on that port returns that many words in a row (a cache line).
+//   Writes can be bursts (B_BURSTS = 1, see mem_slow); their words are written as they come.
 //   The delays are the same in every run.
 //==============================================================================
 
@@ -16,6 +17,7 @@ module random_mem #(
     parameter integer MAX_LATENCY = 8,
     parameter integer A_WORDS = 1,
     parameter integer B_WORDS = 1,
+    parameter bit B_BURSTS = 1'b0,
     parameter int MEM_BYTES = 1024*1024,
     parameter int ADDR_WIDTH = $clog2(MEM_BYTES)
 ) (
@@ -35,6 +37,8 @@ module random_mem #(
     input  logic [ADDR_WIDTH-1:0] b_addr,
     input  logic [31:0]           b_wdata,
     input  logic [3:0]            b_wstrb,
+    input  logic                  b_write,   // only with B_BURSTS
+    input  logic                  b_last,
     output logic [31:0]           b_rdata,
     output logic                  b_rvalid
 );
@@ -62,7 +66,7 @@ module random_mem #(
                     a_due = now + delay($random(a_seed)) - 1;
                     a_queue.push_back({a_due, mem[a_addr+w+3], mem[a_addr+w+2], mem[a_addr+w+1], mem[a_addr+w]});
                 end
-            if (b_valid && b_wstrb == 4'b0000)
+            if (b_valid && !(B_BURSTS ? b_write : b_wstrb != 4'b0000))
                 for (int w = 0; w < 4*B_WORDS; w += 4) begin
                     b_due = now + delay($random(b_seed)) - 1;
                     b_queue.push_back({b_due, mem[b_addr+w+3], mem[b_addr+w+2], mem[b_addr+w+1], mem[b_addr+w]});

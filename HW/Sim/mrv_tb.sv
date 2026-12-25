@@ -95,6 +95,9 @@ module mrv_tb #(
   localparam integer A_WORDS = LINE_BYTES / 4;
   mrv32_cache #(.BYTES(`ICACHE_BYTES), .WAYS(`ICACHE_WAYS), .LINE_BYTES(LINE_BYTES)) icache (
     .clk(clk), .rst_n(rst_n),
+`ifdef HAS_BURST
+    .flush(1'b0), .dirty(), .m_write(), .m_last(),
+`endif
     .valid(a_valid), .ready(a_ready), .addr(a_addr), .wdata(32'd0), .wstrb(4'd0), .rvalid(a_rvalid), .rdata(a_rdata),
     .m_valid(ma_valid), .m_ready(mem_a_ready), .m_addr(ma_addr), .m_wdata(), .m_wstrb(), .m_rvalid(ma_rvalid), .m_rdata(ma_rdata)
   );
@@ -114,9 +117,19 @@ module mrv_tb #(
   logic [ADDR_WIDTH-1:0] mb_addr;
   logic [31:0]           mb_wdata, mb_rdata;
   logic [3:0]            mb_wstrb;
+  logic                  mb_write, mb_last;
 `ifdef DCACHE_BYTES
   localparam integer B_WORDS = LINE_BYTES / 4;
+`ifdef HAS_BURST  // v1.7 and later: write buffer and prefetch
+  `ifndef DCACHE_PARAMS
+    `define DCACHE_PARAMS .WRITE_BUFFER(1), .PREFETCH(1)
+  `endif
+  mrv32_cache #(.BYTES(`DCACHE_BYTES), .WAYS(`DCACHE_WAYS), .LINE_BYTES(LINE_BYTES), `DCACHE_PARAMS) dcache (
+    .flush(periph_valid), .dirty(), .m_write(mb_write), .m_last(mb_last),
+`else
+  assign {mb_write, mb_last} = {|mb_wstrb, 1'b1};
   mrv32_cache #(.BYTES(`DCACHE_BYTES), .WAYS(`DCACHE_WAYS), .LINE_BYTES(LINE_BYTES)) dcache (
+`endif
     .clk(clk), .rst_n(rst_n),
     .valid(b_valid), .ready(b_ready), .addr(b_addr), .wdata(b_wdata), .wstrb(b_wstrb), .rvalid(b_rvalid), .rdata(b_rdata),
     .m_valid(mb_valid), .m_ready(mem_b_ready), .m_addr(mb_addr), .m_wdata(mb_wdata), .m_wstrb(mb_wstrb),
@@ -130,23 +143,24 @@ module mrv_tb #(
   assign mb_addr     = b_addr;
   assign mb_wdata    = b_wdata;
   assign mb_wstrb    = b_wstrb;
+  assign {mb_write, mb_last} = {|b_wstrb, 1'b1};
   assign b_rvalid    = mb_rvalid;
   assign b_rdata     = mb_rdata;
   assign dcache_miss = 1'b0;
 `endif
 
 `ifdef SLOW_MEM  // one request at a time, RD_LATENCY cycles each, instructions and data together
-  slow_mem #(.MEM_BYTES(MEM_BYTES), .ADDR_WIDTH(ADDR_WIDTH), .LATENCY(RD_LATENCY), .A_WORDS(A_WORDS), .B_WORDS(B_WORDS)) mem (
+  slow_mem #(.MEM_BYTES(MEM_BYTES), .ADDR_WIDTH(ADDR_WIDTH), .LATENCY(RD_LATENCY), .A_WORDS(A_WORDS), .B_WORDS(B_WORDS), .B_BURSTS(1)) mem (
 `elsif RANDOM_MEM  // answers after a random time, RD_LATENCY cycles at most
-  random_mem #(.MEM_BYTES(MEM_BYTES), .ADDR_WIDTH(ADDR_WIDTH), .MAX_LATENCY(RD_LATENCY), .A_WORDS(A_WORDS), .B_WORDS(B_WORDS)) mem (
+  random_mem #(.MEM_BYTES(MEM_BYTES), .ADDR_WIDTH(ADDR_WIDTH), .MAX_LATENCY(RD_LATENCY), .A_WORDS(A_WORDS), .B_WORDS(B_WORDS), .B_BURSTS(1)) mem (
 `else
   dual_port_byte_mem #(.MEM_BYTES(MEM_BYTES), .ADDR_WIDTH(ADDR_WIDTH), .RD_LATENCY(RD_LATENCY)) mem (
 `endif
     .clk(clk), .rst_n(rst_n),
 `ifdef SLOW_MEM
-    .b_ready(mem_b_ready),
+    .b_ready(mem_b_ready), .b_write(mb_write), .b_last(mb_last),
 `elsif RANDOM_MEM
-    .a_ready(mem_a_ready), .b_ready(mem_b_ready),
+    .a_ready(mem_a_ready), .b_ready(mem_b_ready), .b_write(mb_write), .b_last(mb_last),
 `endif
     .a_valid(ma_valid & (mem_a_ready | !WAITS)), .a_addr(ma_addr), .a_wdata(a_wdata), .a_wstrb(a_wstrb),
     .a_rdata(ma_rdata), .a_rvalid(ma_rvalid),

@@ -79,6 +79,10 @@ Options for performance work and for other memories (pass them with `ARGS="..."`
 - `--random-memory [N]` answers each request after a random time of 2 to N cycles (default 8, `HW/RTL/mem_random.sv`). Not for
   measurements: it finds bugs that fixed timing hides. `make memtest` runs the directed and random tests on all of these memories.
 
+`make cachetest` tests the cache without a core (`HW/Sim/cache_tb.sv`, about a minute): random requests to eight shapes
+of cache on both slow memories. It checks every answer and, at the end, the whole memory. Programs hit rare timings too
+seldom to find all bugs in the cache; this found every planted one that gives wrong results. `SEED=2` gives other requests.
+
 A suite picks its reference (`reference:`), and `--ref spike` / `REF=spike` overrides it:
 
 ```bash

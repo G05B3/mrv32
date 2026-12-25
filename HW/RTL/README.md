@@ -21,6 +21,7 @@ HW/
     ├── core_v1.5/
     ├── core_v1.6/
     ├── core_v1.61/
+    ├── core_v1.7/
     └── <current RTL sources>
 ```
 
@@ -523,6 +524,75 @@ Skipping two or three instructions instead of one brings nothing on these progra
 
 ---
 
+## v1.7 — Write Buffer and Prefetching
+
+v1.7 changes only the cache; the core is the same as in v1.61. Both additions are for the data cache and work best together, because a memory that serves one request at a time is otherwise busy with the other kind of traffic.
+
+### Burst writes
+
+A cache of v1.7 can write several words at consecutive addresses as one request, like it already reads a line. `m_write` is high for every word and `m_last` for the last one. The memories `mem_slow.sv` and `mem_random.sv` accept this (`B_BURSTS`): with 10 cycles for the first word and one for each of the others, a whole line takes 13 cycles instead of 40.
+
+### Write buffer (`WRITE_BUFFER`, on by default)
+
+Collects stores to one line and writes them together:
+
+- when every byte of the line was written
+- when a store to another line needs the buffer
+- before a load gets that same line from the memory
+- on `flush`
+
+While `dirty` is high, the memory does not have the latest data. Nothing else reads the memory today, but a device or accelerator that does must raise `flush` and wait until `dirty` is low.
+
+### Prefetching (`PREFETCH`, on for the data cache)
+
+- A load that misses also fetches the next line. So does the first load that uses a prefetched line, so a loop over an array always has the next line on its way ("tagged next-line" prefetching).
+- The cache first checks that the line is not there already, in a cycle without a request or while it waits for a miss anyway.
+- A load that needs a line that is already on its way waits for that one. A store to such a line makes it useless, and it is thrown away.
+- **Useless prefetches keep the memory busy.** `confidence` counts whether prefetched lines get used. If it is low, only every 16th miss tries again. Without this, `listwalk` on a large list in random order would take about 25% more cycles (0.80x in the model described below).
+
+### Results
+
+Cycles on MRVBench with 2 KB instruction and data caches, compared with v1.61:
+
+| Program | 10-cycle memory | 20-cycle memory |
+|---|---|---|
+| `conv2d` | 1.02x | 1.03x |
+| `crc32` | 1.03x | 1.05x |
+| `dotprod` | 1.12x | 1.19x |
+| `fib` | 1.08x | 2.06x |
+| `listwalk` | 1.10x | 1.09x |
+| `matmul` | 1.01x | 1.02x |
+| `memcpy` | 1.91x | 2.24x |
+| `memsweep` | 1.24x | 1.18x |
+| `quicksort` | 1.01x | 1.11x |
+| `strings` | 1.02x | 1.04x |
+| `vadd` | 1.72x | 1.84x |
+| **average (geomean)** | **1.18x** | **1.29x** |
+
+With the large inputs (`benchmarks_large`, 10-cycle memory) the average is 1.19x: `memcpy` 1.96x, `vadd` 1.75x, `memsweep` 1.45x, the others 1.01x to 1.08x. Only `listwalk`, a list in random order, is slightly slower (0.99x).
+
+Clock and area are in `HW/Synth/README.md`: the data cache is about 3% slower than before.
+
+### How the design was chosen
+
+The options were compared in a model that follows recorded runs of v1.61 and is within 4% of the real cycles. Average speed-up on the 10-cycle memory:
+
+| Data cache | Small inputs | Large inputs |
+|---|---|---|
+| tagged next line, no write buffer | 1.06x | 1.02x |
+| write buffer, no prefetching | 1.06x | 1.06x |
+| write buffer + next line only on a miss | 1.13x | 1.08x |
+| write buffer + tagged next line | 1.19x | 1.15x |
+| **write buffer + tagged next line, adaptive** | **1.19x** | **1.17x** |
+| write buffer + stride of 16 loads | 1.18x | 1.18x |
+| write buffer without burst writes + tagged next line | 1.06x | – |
+
+- One line of write buffer is enough: 2, 4 and 8 lines bring nothing more.
+- Without a write buffer, two lines ahead are not better than one, nor is a separate buffer for prefetched lines.
+- **Prefetching instructions brings nothing yet.** The programs fit into 2 KB: 120 misses in 115,304 instructions, and no misses at all would only be 1.4% faster. In a 256-byte cache, `quicksort` misses often, but prefetching makes it slower at any distance from 1 to 8 lines: four instructions take the core 4 to 5 cycles and the memory 13, so it falls behind however early it is asked. Looking further ahead needs a memory that overlaps requests, and a better branch predictor to know where to look.
+
+---
+
 # Future Versions
 
 Future core versions will build incrementally on the current pipeline rather than replacing the architectural model wholesale.
@@ -532,7 +602,7 @@ Possible areas of evolution include:
 - deeper or more aggressive pipelining
 - dynamic branch prediction
 - more complete forwarding and hazard optimization
-- a more sophisticated memory hierarchy (prefetching, write-back)
+- a more sophisticated memory hierarchy (write-back, overlapping requests)
 - higher-throughput memory interfaces
 - more hardware performance counters
 - interrupts
