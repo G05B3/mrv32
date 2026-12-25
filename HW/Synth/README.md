@@ -46,7 +46,7 @@ Memories are not included. Typical conditions (25 °C, 1.8 V), after placement a
 
 The speed-ups are averages (geometric means) over MRVBench, small sizes. Treat differences of about 5% as noise: v1.4b
 has less logic than v1.4 and still came out slower.
-Routing costs more speed: v1.3 ends up at 141 MHz and v1.31 at 192 MHz (see `HW/Phys/README.md`).
+Routing costs more speed: v1.3 ends up at 141 MHz, v1.31 at 192 MHz and v1.4 at 213 MHz (see `HW/Phys/README.md`).
 
 What limits the clock:
 
@@ -54,6 +54,7 @@ What limits the clock:
 - v1.2: reading a CSR in MEM and forwarding it through the ALU in EX.
 - v1.3: load data arriving from memory in MEM and forwarded through the ALU in EX. Fetch address prediction is close behind.
 - v1.31, v1.31b: the return address of a jump (PC + 4), added in WB and forwarded through the ALU in EX in the same cycle. Fetch address prediction takes about as long in v1.31b, and slightly less in v1.31.
+- v1.4: selecting between load data and other results in WB and forwarding the choice through the ALU. Restarting fetch after a misprediction is close behind.
 
 ## Assumptions
 

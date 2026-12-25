@@ -4,8 +4,8 @@ Turns the core into a physical SKY130 layout with OpenROAD. Setup, assumptions a
 `HW/Synth/README.md`.
 
 ```bash
-make pnr CORES=v1.31 PERIOD=5.0      # about 30 minutes on a 2-core laptop, mostly detailed routing
-make gatesim CORES=v1.31 PERIOD=5.0  # compare the routed netlist with the RTL
+make pnr CORES=v1.4 PERIOD=4.5      # about 30 minutes on a 2-core laptop, mostly detailed routing
+make gatesim CORES=v1.4 PERIOD=4.5  # compare the routed netlist with the RTL
 ```
 
 Everything ends up in `build/flow/<core>-<period>ns/`, in a subfolder `sky130hd/mrv32_<core>/base/` of:
@@ -13,6 +13,23 @@ Everything ends up in `build/flow/<core>-<period>ns/`, in a subfolder `sky130hd/
 - `results/`: `6_final.gds` (layout), `6_final.v` (netlist), `6_final.odb` (OpenROAD database), `6_final.spef` (wire parasitics)
 - `reports/`: `6_finish.rpt` (timing, power), `5_route_drc.rpt` (design-rule violations, empty if there are none), and pictures of
   the layout such as `final_all.webp`
+
+## Results for v1.4
+
+Both built for 4.5 ns. v1.4b is the same core without Zicsr.
+
+| | v1.4 | v1.4b |
+|---|---|---|
+| Meets setup and hold timing at | **4.7 ns (213 MHz)** | **4.7 ns (213 MHz)** |
+| Standard cells | 18,699 (0.162 mm²) | 16,073 (0.142 mm²) |
+| Layout size | 0.315 mm², 52% filled | 0.272 mm², 53% filled |
+| Wire length | 0.57 m | 0.46 m |
+| Design-rule and antenna violations | 0 | 0 |
+| Signal slope / load limit violations | 0 / 0 | 0 / 0 |
+| Netlist matches the RTL | yes, 6 programs | yes, 4 programs |
+
+Tried: 4.5 to 5.0 ns in steps of 0.1, and 5.2 ns. The slowest path of v1.4 selects between load data and other results in WB and
+forwards the choice through the ALU. In v1.4b it checks a prediction in MEM and restarts fetch.
 
 ## Results for v1.31
 
