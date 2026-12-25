@@ -20,6 +20,7 @@ HW/
     ├── core_v1.4/
     ├── core_v1.5/
     ├── core_v1.6/
+    ├── core_v1.61/
     └── <current RTL sources>
 ```
 
@@ -457,6 +458,68 @@ How the default size was chosen: speed-up of the data cache over only a 2 KB ins
 | 2 KB | 1.66x | **1.67x** | 1.67x |
 
 With 1 KB and one way, `vadd` is slower than without a data cache: its arrays compete for the same lines. A second way avoids that, and four ways bring nothing more. With the large inputs (`benchmarks_large`) the second way matters at 2 KB too: 1.15x fewer cycles on average than with one way, 1.46x on `strings` and 2.37x on `vadd`. Clock and area are in `HW/Synth/README.md`.
+
+---
+
+## v1.61 — Conditional Skip
+
+v1.61 is v1.6 with one addition. Extensions and caches work as in v1.6: `v1.61_zicsr_m`, `v1.61+i2k+d2k`.
+
+A branch often jumps over just one instruction:
+
+```asm
+andi  a3, a1, 1
+beqz  a3, 1f        # bit not set: skip the addition
+add   a0, a0, a2
+1: srli a1, a1, 1
+```
+
+In the software multiplication, this branch depends on the data and cannot be predicted well. Taken without a prediction, it used to flush the pipeline and fetch the `srli` again, although it was already there.
+
+- When the branch is in MEM, the instruction after it is in EX. If the branch is taken, `drop` removes only that instruction, and everything behind it continues. This costs 1 cycle instead of 4.
+- Any instruction can be dropped, also loads, stores and jumps: nothing takes effect before MEM.
+- An instruction in ID that needs the result of the one in EX waits a cycle, until it is known whether that result will exist.
+- These branches stay out of the BTB. The normal flush is still used if the instruction has not arrived yet (slow memory), or if fetch followed a prediction made for it.
+- `SKIP = 0` turns it off.
+
+### Results
+
+Plain RV32I on the ideal memory, compared with v1.6:
+
+| | Fewer cycles |
+|---|---|
+| `matmul` | 1.19x |
+| `dotprod` | 1.16x |
+| `conv2d` | 1.09x |
+| the other eight | 1.00x |
+| **average (geomean)** | **1.04x** |
+
+The three that gain use the software multiplication, so cores with M gain nothing on these programs. Clock and area are practically the same as for v1.6 (see `HW/Synth/README.md`).
+
+### What was tried and left out
+
+Better branch prediction was the original plan. Even perfect prediction would need only 1.18x fewer cycles than v1.6. Two more ideas were built and measured, on top of the skip (placed for 4 ns, speed is cycles and clock combined):
+
+| | Fewer cycles | Clock | Speed | Cell area |
+|---|---|---|---|---|
+| v1.6 | 1.00x | 229 MHz | 1.00x | 0.148 mm² |
+| **skip (v1.61)** | **1.04x** | **231 MHz** | **1.05x** | **0.148 mm²** |
+| + return stack, 4 entries | 1.05x | 232 MHz | 1.06x | 0.154 mm² |
+| + local history, 6 bits per BTB entry, 64 counters | 1.07x | 216 MHz | 1.01x | 0.166 mm² |
+
+Differences of 1 or 2% are noise. The return stack only helps `fib`. The local history loses its gain to the clock.
+
+These were only modelled, on recorded runs of v1.6 (fewer cycles than v1.6, without the skip):
+
+| | Fewer cycles |
+|---|---|
+| BTB with 32 entries | 1.01x |
+| Gshare, 256 counters | 1.02x |
+| Perceptron | 1.04x |
+| Resolving branches in EX | 1.04x |
+| TAGE, about 8 KB | 1.05x |
+
+Skipping two or three instructions instead of one brings nothing on these programs.
 
 ---
 

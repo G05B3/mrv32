@@ -49,6 +49,8 @@ Memories are not included. Typical conditions (25 °C, 1.8 V), after placement a
 | v1.5i (no M) | 225 MHz | 0.166 mm² | 5.62x | 6.32x |
 | v1.6 (RV32I) | 229 MHz | 0.148 mm² | 6.45x | 7.40x |
 | v1.6_zicsr_m | 197 MHz | 0.235 mm² | 9.74x | 9.58x |
+| v1.61 (RV32I) | 231 MHz | 0.148 mm² | 6.69x | 7.73x |
+| v1.61_zicsr_m | 195 MHz | 0.236 mm² | 9.74x | 9.49x |
 
 The speed-ups are averages (geometric means) over MRVBench, small sizes. Treat differences of about 5% as noise: v1.4b
 has less logic than v1.4 and still came out slower.

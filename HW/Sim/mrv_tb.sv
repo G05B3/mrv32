@@ -249,9 +249,14 @@ module mrv_tb #(
     for (int k = 1; k <= core.LOAD_STAGES; k++)
       pipe_cell(core.mw_valid[k], core.mw_pc[k]);
     pipe_cell(core.instr_valid_wb, core.pc_wb);
-    $fwrite(pipe_fd, "|%b%b%b%b%b%b%b%b%b%b\n", core.stall, core.load_stall, core.load_wait, core.redirect,
+    $fwrite(pipe_fd, "|%b%b%b%b%b%b%b%b%b%b%b\n", core.stall, core.load_stall, core.load_wait, core.redirect,
             core.redirect || core.predict, core.fetch.deliver, core.trap,
-            b_valid && b_ready, icache_miss, dcache_miss);
+            b_valid && b_ready, icache_miss, dcache_miss,
+`ifdef HAS_SKIP  // v1.61 and later
+            core.drop);
+`else
+            1'b0);
+`endif
   end
 `endif
 

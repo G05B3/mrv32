@@ -135,6 +135,130 @@ tests:
 
   # Unsupported instructions must stop the core. The frozen snapshots have known bugs here.
   # ebreak is a real instruction from v1.2 on (tested in the csr suite)
+  # Branches over exactly one instruction (the core drops it instead of refetching), with random
+  # directions: all kinds of instructions in between, results used right away or not at all, and
+  # jumps straight to the instruction that can be dropped
+  - name: skip_one
+    expect: loop
+    asm: |
+      li    x10, 0x18000
+      li    x5, 0x2545F491
+      li    x9, 250
+      li    x15, 0
+      sw    x5, 0(x10)
+      sw    x5, 4(x10)
+      next:
+      slli  x6, x5, 13
+      xor   x5, x5, x6
+      srli  x6, x5, 17
+      xor   x5, x5, x6
+      slli  x6, x5, 5
+      xor   x5, x5, x6
+      andi  x1, x5, 1
+      andi  x2, x5, 2
+      andi  x3, x5, 4
+      andi  x4, x5, 8
+      beqz  x1, 1f          # result used by the next instruction
+      addi  x15, x15, 1
+      1: add x15, x15, x15
+      bnez  x2, 1f          # two in a row
+      xor   x15, x15, x5
+      1: beqz x3, 1f
+      sub   x15, x15, x5
+      1: beqz x4, 1f        # a load, then a store
+      lw    x15, 0(x10)
+      1: bnez x1, 1f
+      sw    x15, 0(x10)
+      1: beqz x2, 1f        # the condition itself
+      addi  x2, x2, -2
+      1: beqz x2, 1f        # a branch and a jump
+      beqz  x3, 2f
+      1: bnez x4, 1f
+      j     2f
+      1: addi x15, x15, 3
+      2: lw  x7, 4(x10)     # the branch or the instruction waits for a load
+      bltu  x7, x5, 1f
+      add   x7, x7, x15
+      1: sw  x7, 4(x10)
+      lw    x8, 4(x10)
+      beqz  x3, 1f
+      addi  x8, x8, 7
+      1: add x15, x15, x8
+      beqz  x1, 3f          # jump to an instruction that can be dropped
+      beqz  x4, 4f
+      3: lui x15, 0x12345
+      4: beqz x3, 1f        # x0 as destination
+      addi  x0, x15, 5
+      1: add x15, x15, x0
+      bnez  x4, 1f
+      auipc x11, 0
+      1: add x15, x15, x11
+      addi  x9, x9, -1
+      bnez  x9, next
+      1: j 1b
+
+  # Deeply nested calls, returns that do not go back to their call, a
+  # return through another register, and a loop whose branches follow short patterns
+  - name: call_return
+    expect: loop
+    asm: |
+      li    sp, 0x18800
+      li    x9, 12
+      li    x15, 0
+      again:
+      andi  a0, x9, 7
+      call  deep
+      call  leaf
+      call  leaf
+      call  tail
+      call  elsewhere
+      addi  x15, x15, 100   # skipped by elsewhere
+      call  other
+      la    ra, 1f          # a return without a call
+      ret
+      addi  x15, x15, 200
+      1: li  x6, 12
+      2: andi x7, x6, 3     # patterns of 4 and 2
+      bnez  x7, 3f
+      addi  x15, x15, 5
+      slli  x15, x15, 1
+      3: andi x7, x6, 1
+      beqz  x7, 4f
+      addi  x15, x15, 9
+      xori  x15, x15, 0x55
+      4: addi x6, x6, -1
+      bnez  x6, 2b
+      addi  x9, x9, -1
+      bnez  x9, again
+      1: j 1b
+      leaf:
+      ret
+      tail:
+      addi  x15, x15, 11
+      j     leaf
+      elsewhere:
+      addi  ra, ra, 4
+      ret
+      other:
+      mv    x5, ra
+      li    ra, 0
+      jr    x5
+      deep:
+      addi  sp, sp, -8
+      sw    ra, 0(sp)
+      sw    a0, 4(sp)
+      beqz  a0, 1f
+      addi  a0, a0, -1
+      call  deep
+      lw    a0, 4(sp)
+      andi  x7, a0, 1
+      beqz  x7, 1f
+      call  leaf
+      add   x15, x15, a0
+      1: lw  ra, 0(sp)
+      addi  sp, sp, 8
+      ret
+
   # Pseudo-random loads and stores to 128 words that are 1 KiB apart in groups of 8, so that they
   # compete for the same few cache lines (caches up to 4 KiB). Load, store and load back to back
   - name: cache_conflicts

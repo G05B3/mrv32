@@ -1,5 +1,5 @@
 //==============================================================================
-// Module: mrv32_core v1.6
+// Module: mrv32_core v1.61
 //------------------------------------------------------------------------------
 // Description:
 //   In-order pipelined RV32I core. Zicsr with machine-mode traps, and M, are options.
@@ -31,6 +31,8 @@
 //   - LOAD_STAGES: at least 1. The memory must never answer in fewer cycles than this
 //   - BTB_ENTRIES: size of the BTB, a power of two, or 0 for none
 //   - STATIC_PREDICT = 1 adds the static prediction in ID
+//   - SKIP = 1: a taken branch over exactly one instruction drops that instruction
+//     instead of refetching, and is not predicted
 //   - FETCH_DEPTH: instructions the fetch unit can buffer, a power of two. 4 is enough for
 //     memory latencies up to 3 cycles
 //
@@ -46,6 +48,7 @@ module mrv32_core #(
     parameter integer LOAD_STAGES = 2,
     parameter integer BTB_ENTRIES = 16,
     parameter bit STATIC_PREDICT = 1'b0,
+    parameter bit SKIP = 1'b1,
     parameter integer FETCH_DEPTH = 4,
     parameter logic [31:0] PERIPH_BASE = 32'h10000000,
     parameter logic [31:0] PERIPH_END = 32'h10001000
@@ -247,7 +250,9 @@ assign mem_valid_ex = reg_id_ex[0];
 // The operands are collected here, so that EX only has to pick between a few registers.
 logic [31:0] rs1_data, rs2_data;
 logic late_ex; // no result at the end of EX
-assign late_ex = mem_ren_ex | (sys_op_ex != SYS_NONE) | (md_op_ex != MD_NONE);
+logic skip_mem; // the branch in MEM jumps over one instruction (see "Conditional skip")
+assign late_ex = mem_ren_ex | (sys_op_ex != SYS_NONE) | (md_op_ex != MD_NONE) |
+                 skip_mem;           // the instruction in EX may still be dropped
 
 mrv32_regfile mrv_rf(.clk(clk), .rst_n(rst_n), .rs1_addr(rs1_addr), .rs2_addr(rs2_addr), .rd_addr(rf_waddr),
                     .rd_data(rf_wdata), .reg_wen(rf_wen), .rs1_data(rs1_data), .rs2_data(rs2_data));
@@ -335,6 +340,28 @@ assign target_ex = pc_ex + imm_ex;
 assign link_ex   = pc_ex + 32'd4;
 
 
+/** Conditional skip (EX, MEM) **/
+// A taken branch over one instruction would flush the whole pipeline only to come back to the
+// instruction after that one, which is already on its way. Instead, `drop` removes the one
+// instruction, which is in EX while the branch is in MEM. Any instruction can still be dropped
+// there: memory requests, CSR writes, divisions and jumps only happen in MEM. It must have
+// arrived, though, and fetch must not have followed a prediction made for it.
+logic skip_possible, drop;
+generate
+if (SKIP) begin : gen_skip
+    always_ff @(posedge clk) begin
+        if (!rst_n || redirect)
+            skip_mem <= 1'b0;
+        else if (!stall)
+            skip_mem <= instr_valid_ex & br_sel_ex[1] & (imm_ex == 32'd8) & !pred_ex.taken;
+    end
+    assign skip_possible = skip_mem & instr_valid_ex & !pred_ex.taken;
+end else begin : gen_no_skip
+    assign skip_mem      = 1'b0;
+    assign skip_possible = 1'b0;
+end
+endgenerate
+
 logic mem_wen_mem, mem_valid_mem, instr_valid_mem;
 logic [3:0] mem_wstrb_mem;
 logic [31:0] alu_result_mem, rs2_mem;
@@ -343,7 +370,7 @@ logic illegal_mem;
 logic [214:0] reg_ex_mem;
 // Stage Register between EX and MEM
 always_ff @(posedge clk) begin
-    if (!rst_n || redirect)
+    if (!rst_n || redirect || drop)
         reg_ex_mem <= 0;
     else if (!stall)
         reg_ex_mem <= {link_ex, instr_ex, sys_op_ex, csr_wen_ex, illegal_ex, br_sel_ex, is_jalr_ex, rs2_fwd, pc_ex, target_ex, instr_valid_ex,
@@ -352,14 +379,14 @@ always_ff @(posedge clk) begin
 end
 
 always_ff @(posedge clk) begin
-    if (!rst_n || redirect)
+    if (!rst_n || redirect || drop)
         pred_mem <= '0;
     else if (!stall)
         pred_mem <= pred_ex;
 end
 
 always_ff @(posedge clk) begin
-    if (!rst_n || redirect)
+    if (!rst_n || redirect || drop)
         md_op_mem <= MD_NONE;
     else if (!stall)
         md_op_mem <= md_op_ex;
@@ -429,10 +456,12 @@ assign mret_mem = instr_valid_mem & (sys_op_mem == SYS_MRET);
 logic mispredict;
 assign mispredict = (take_branch != pred_mem.taken) |
                     (take_branch & (jal_target[31:2] != {pc_mem[31:ADDR_WIDTH], pred_mem.target}));
-assign btb_update = true_instr_valid & ((br_sel_mem != BR_NONE) | pred_mem.hit);
+assign btb_update = true_instr_valid & ((br_sel_mem != BR_NONE) | pred_mem.hit) &
+                    !(skip_mem & (skip_possible | !instr_valid_ex)); // a branch that can skip stays out of the BTB
 
 // Once, when the instruction leaves MEM
-assign redirect        = !stall & (trap | mret_mem | mispredict);
+assign drop            = !stall & skip_possible & take_branch;
+assign redirect        = !stall & (trap | mret_mem | (mispredict & !skip_possible));
 assign redirect_target = trap        ? trap_vector :
                          mret_mem    ? mepc        :
                          take_branch ? jal_target  :

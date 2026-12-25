@@ -6,6 +6,42 @@ defaults:
 tests:
   - random: {seeds: [1, 60], length: 300, csr: true}
 
+  # Branches over one CSR access, ecall or illegal instruction, taken and not taken (see skip_one).
+  # The handler counts the traps and returns to the next instruction
+  - name: skip_csr
+    expect: loop
+    asm: |
+      la    x1, handler
+      csrw  mtvec, x1
+      csrw  mscratch, x0
+      li    x9, 40
+      li    x15, 0
+      next:
+      andi  x1, x9, 1
+      andi  x2, x9, 6
+      beqz  x1, 1f
+      csrrwi x15, mscratch, 9
+      1: csrrs x3, mscratch, x9
+      add   x15, x15, x3
+      beqz  x2, 1f
+      ecall
+      1: beqz x1, 1f
+      .word 0
+      1: beqz x2, 1f
+      lw    x4, 1(x0)
+      1: addi x9, x9, -1
+      bnez  x9, next
+      1: j 1b
+      .align 2
+      handler:
+      addi  x14, x14, 1
+      csrr  x13, mcause
+      add   x15, x15, x13
+      csrr  x13, mepc
+      addi  x13, x13, 4
+      csrw  mepc, x13
+      mret
+
   # Results straight into dependent instructions, and around loads, stores and branches
   - name: csr_hazards
     asm: |
