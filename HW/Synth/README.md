@@ -22,7 +22,8 @@ make synth CORES="v1.2 v1.3" PERIOD=5.0     # synthesise, place and build the cl
 make timing                                 # table of all results so far
 make timing BENCH=build/reports/<file>.json # ... combined with the cycles of a multi-core benchmark run
 make gatesim CORES=v1.3 PERIOD=5.0          # compare a netlist with its RTL (run `make test` first)
-make synth CORES=v1.31b PERIOD=4.5          # a final b leaves out Zicsr (v1.31b, workb), a final i leaves out M (v1.5i, worki)
+make synth CORES=v1.6_zicsr_m PERIOD=4.5    # with extensions; before v1.6: v1.31b is without Zicsr, v1.5i without M
+make synth CORES=cache_2k2w PERIOD=4.5      # a cache of the working copy on its own: 2 KB, 2 ways
 ```
 
 Results go to `build/flow/<core>-<period>ns/`. `PERIOD` is the target clock period in ns. The tools stop optimising once
@@ -46,10 +47,12 @@ Memories are not included. Typical conditions (25 °C, 1.8 V), after placement a
 | v1.5 | 213 MHz | 0.224 mm² | 8.12x | 8.64x |
 | v1.5b (no Zicsr) | 210 MHz | 0.209 mm² | 8.12x | 8.55x |
 | v1.5i (no M) | 225 MHz | 0.166 mm² | 5.62x | 6.32x |
+| v1.6 (RV32I) | 229 MHz | 0.148 mm² | 6.45x | 7.40x |
+| v1.6_zicsr_m | 197 MHz | 0.235 mm² | 9.74x | 9.58x |
 
 The speed-ups are averages (geometric means) over MRVBench, small sizes. Treat differences of about 5% as noise: v1.4b
 has less logic than v1.4 and still came out slower.
-Routing costs more speed: v1.3 ends up at 141 MHz, v1.31 at 192 MHz, v1.4 at 213 MHz and v1.5 at 208 MHz (see `HW/Phys/README.md`).
+Routing costs more speed: v1.3 ends up at 141 MHz, v1.31 at 192 MHz, v1.4 at 213 MHz, v1.5 at 208 MHz and v1.6 at 217 MHz (see `HW/Phys/README.md`).
 
 What limits the clock:
 
@@ -59,21 +62,45 @@ What limits the clock:
 - v1.31, v1.31b: the return address of a jump (PC + 4), added in WB and forwarded through the ALU in EX in the same cycle. Fetch address prediction takes about as long in v1.31b, and slightly less in v1.31.
 - v1.4: selecting between load data and other results in WB and forwarding the choice through the ALU. Restarting fetch after a misprediction is close behind.
 - v1.5, v1.5b: the second half of the multiplier in MEM (four layers of adders and the final 64-bit addition).
+- v1.6: forwarding load data from WB through the ALU in EX. Restarting fetch after a misprediction is close behind and is the limit after routing.
+- v1.6_zicsr_m: the second half of the multiplier, as in v1.5.
+
+## Caches
+
+`cache_2k2w` is one cache on its own (`mrv32_cache.sv`) with its data in a ready-made SRAM block of SKY130. After placement and
+clock tree, 4.5 ns target:
+
+| 2 KB cache | Clock | Logic and tags | SRAM block | Total |
+|---|---|---|---|---|
+| 1 way | 221 MHz | 0.073 mm² | 0.419 mm² | 0.493 mm² |
+| **2 ways** (default) | 222 MHz | 0.084 mm² | 0.419 mm² | 0.503 mm² |
+| 4 ways | 221 MHz | 0.092 mm² | 0.722 mm² | 0.814 mm² |
+
+- The caches are about as fast as the core (222 MHz with the same target), so they should not slow it down.
+- One cache is about 3.5 times as large as the plain core, nearly all of it SRAM.
+- Four ways need a block twice as wide, and 2 KB fill only half of it.
+- The timing limits are the other side of those of the core: requests arrive 80% into the cycle, answers must be ready 20% into
+  the next one. The block takes the address at the rising clock edge and has the data 0.4 to 0.5 ns after the falling one.
+- Only an estimate: the power connections of the block are left out (`cache_pdn.tcl`), and core and caches were not placed together.
+
+The first version reached 176 to 181 MHz. It compared addresses in the cycle in which they arrive, and about 150 registers waited
+to know whether the request before missed. Now the requests always move on, and a missed one is taken from the next register.
 
 ## Assumptions
 
-- The memories are outside the core, on the same clock. Their data arrives 20% into the cycle and requests must be ready 20% before its end (`constraints.sdc`). A real 1 MiB memory may well be slower.
+- The memories (and caches) are outside the core, on the same clock. Their data arrives 20% into the cycle and requests must be ready 20% before its end (`constraints.sdc`). A real 1 MiB memory may well be slower.
 - One corner only. A real chip must also work when slow, hot and at low voltage, where the clock would be clearly lower.
 
 ## Netlist check
 
 `make gatesim` runs the RTL and the netlist side by side on fifteen random programs, 1000 cycles each, and compares every output and register
-(except re-encoded state machines) in every cycle. It checks function, not timing, and it only covers logic that the programs use:
+(except re-encoded state machines) in every cycle. From v1.6 on, the memory answers after random times. It checks function, not timing, and it only covers logic that the programs use:
 for example, the upper bits of the counters never change. With ten random gates changed on purpose, two of these programs caught eight. It is a test, not a proof.
 
 ## Files
 
 - `run.sh`: starts the flow for one core. `config.mk`, `constraints.sdc`: its settings and timing constraints.
+- `cache.mk`, `cache.sdc`, `cache_macro.tcl`, `cache_pdn.tcl`, `cache_ram_sky130.sv`: the same for a cache on its own.
 - `report.py`: the `make timing` tables.
 - `report_paths.tcl`: prints the slowest paths of a design (OpenROAD script; needs `ODB` and `SDC`, optionally `SPEF`).
 - `gatesim.sh`, `gate_tb.sv`, `add_probes.py`: the netlist check.

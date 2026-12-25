@@ -34,7 +34,18 @@ Programs print with `mrv_printf` (`#include "mrv32_printf.h"`), which writes to 
 shows the exit code (what `main` returns), instructions and cycles. Simulation is slow, roughly 10,000 cycles per
 second. `make run` also shows the output, next to the comparison with the reference.
 
-C programs are compiled with the M extension for cores that have it (v1.5 on), and then compared with
+### Core names
+
+`v1.6` or `work` is RV32I, and `_zicsr` and `_m` add extensions (`v1.6_zicsr_m`). v1.31 to v1.5 use the older names: a
+final `b` is without Zicsr, a final `i` without M. `+i2k` and `+d2k` put an instruction and a data cache in front of the
+memory (v1.6 on, with `--slow-memory` or `--random-memory`): any power of two from 32 bytes per way on, with 1, 2 or 4
+ways, 2 if not given (`+d512`, `+i1k1w`, `+d4k4w`).
+
+```bash
+make test SUITE=benchmarks CORES="work work+i2k work+i2k+d2k" ARGS=--slow-memory
+```
+
+C programs are compiled with the M extension for cores that have it (v1.5, v1.6_m), and then compared with
 Spike instead of the ISS. `--ref iss` or `--no-m` compiles them without it. So cores with and without M run different
 code in a comparison, which is the point: it shows what M brings.
 
@@ -59,7 +70,7 @@ With caches (`CORES=work+i2k+d2k ARGS=--slow-memory`), an instruction that waits
 `.` in the text and a red line in the page and the picture. The page counts the misses and has a button to go to the next one.
 The instructions after it wait too, but are not marked. The converter (`Tests/pipeline.py`) checks every cycle against the core and stops if they disagree.
 
-Two options for performance work (pass them with `ARGS="..."` when using make):
+Options for performance work and for other memories (pass them with `ARGS="..."` when using make):
 
 - `--profile` shows the instruction mix and where the cycles go for every program (see Benchmarks).
 - `--mem-latency N` changes the memory read latency (default 2). Results must stay correct for any N.
@@ -109,7 +120,7 @@ tests:
 `expect` is one of `tohost <code>`, `loop` (the same PC retired twice in a row), `illegal`, or
 `limit` (reached `max_instrs`). Without it, any ending except `limit` is accepted, as long as both
 sides agree. `illegal` only applies to `iss` tests: with the other references the core takes its trap.
-Cores without Zicsr (a final `b`, like `v1.5b` or `workb`) have no traps, so there it also works with `reference: none`.
+Cores without Zicsr (like `v1.6` or `v1.5b`) have no traps, so there it also works with `reference: none`.
 A test marked `xfail` that starts passing is reported as `XPASS` and counts as a failure.
 
 ## Benchmarks

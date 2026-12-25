@@ -4,8 +4,8 @@ Turns the core into a physical SKY130 layout with OpenROAD. Setup, assumptions a
 `HW/Synth/README.md`.
 
 ```bash
-make pnr CORES=v1.5 PERIOD=4.5      # about 30 minutes on a 2-core laptop, mostly detailed routing
-make gatesim CORES=v1.5 PERIOD=4.5  # compare the routed netlist with the RTL
+make pnr CORES=v1.6 PERIOD=4.5      # about 30 minutes on a 2-core laptop, mostly detailed routing
+make gatesim CORES=v1.6 PERIOD=4.5  # compare the routed netlist with the RTL
 ```
 
 Everything ends up in `build/flow/<core>-<period>ns/`, in a subfolder `sky130hd/mrv32_<core>/base/` of:
@@ -13,6 +13,22 @@ Everything ends up in `build/flow/<core>-<period>ns/`, in a subfolder `sky130hd/
 - `results/`: `6_final.gds` (layout), `6_final.v` (netlist), `6_final.odb` (OpenROAD database), `6_final.spef` (wire parasitics)
 - `reports/`: `6_finish.rpt` (timing, power), `5_route_drc.rpt` (design-rule violations, empty if there are none), and pictures of
   the layout such as `final_all.webp`
+
+## Results for v1.6
+
+Built for 4.5 ns. Plain RV32I, without caches. From v1.6 on, only the plain core is laid out by default.
+
+| | v1.6 |
+|---|---|
+| Meets setup and hold timing at | **4.6 ns (217 MHz)** |
+| Standard cells | 16,226 (0.144 mm²) |
+| Layout size | 0.280 mm², 52% filled |
+| Wire length | 0.46 m |
+| Design-rule and antenna violations | 0 |
+| Signal slope / load limit violations | 0 / 0 |
+| Netlist matches the RTL | yes, 9 programs |
+
+Tried: 4.5 (missed by 0.03 ns), 4.6 and 4.7 ns. The slowest path checks a prediction in MEM and restarts fetch, as in v1.4b.
 
 ## Results for v1.5
 

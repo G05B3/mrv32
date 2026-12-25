@@ -80,6 +80,15 @@ MRV32 currently consists of two primary components:
 - 2.3x to 5.4x fewer cycles than v1.4 on the benchmarks that multiply
 - v1.5b leaves out the CSR unit and traps, v1.5i leaves out M (parameters `ZICSR` and `RV32M`)
 
+### RTL v1.6 – Memory and Caches
+
+- Loads no longer stop the pipeline: 1.15x fewer cycles than v1.4 on the benchmarks
+- Optional instruction and data caches (1, 2 or 4 ways): 8.3x fewer cycles on a memory that takes 10 cycles per request
+- Plain `v1.6` is RV32I; `v1.6_zicsr`, `v1.6_m` and `v1.6_zicsr_m` add the extensions
+- `make pipeline` shows how a program moves through the pipeline, including cache misses
+
+![Block diagram of v1.6](HW/RTL/mrv32_v1.6.svg)
+
 See `HW/RTL/README.md` for the details of each version and `Tests/README.md` for running the tests.
 
 The v1.1 core has been validated against the current MRVBench suite (`vadd`, `memcpy`, and `dotprod`) and achieves an approximately 3× speedup over v1.0 on these benchmarks.
