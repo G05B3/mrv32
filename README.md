@@ -20,6 +20,80 @@ MRV32 currently consists of two primary components:
 
 ---
 
+## Getting Started
+
+### Install
+
+On Ubuntu or Mint:
+
+```bash
+sudo apt install iverilog gtkwave g++ make python3-yaml gcc-riscv64-unknown-elf device-tree-compiler
+```
+
+Synthesis and layout also need `podman` and a container image of about 3 GB, see `HW/Synth/README.md`.
+
+### Run your first program
+
+Save this as `hello.c`:
+
+```c
+#include "mrv32_printf.h"
+
+int main(void) {
+    mrv_printf("Hello from MRV32! 6 * 7 = %d\n", 6 * 7);
+    return 0;
+}
+```
+
+```bash
+make sim PROG=hello.c
+```
+
+This compiles the program, runs it on the RTL and shows what it prints, with the number of instructions and cycles.
+
+### Main commands
+
+Run them from the repository root. Everything is written to `build/`, and `make help` lists all commands.
+
+| Command | What it does |
+|---|---|
+| `make sim PROG=hello.c` | Run a program on the core and show its output |
+| `make run PROG=dotprod` | Run a program and compare every instruction with a reference simulator |
+| `make test` | Run all tests |
+| `make test SUITE=benchmarks CORES="v1.0 v1.6"` | Compare core versions on the benchmarks |
+| `make pipeline PROG=vadd` | Show how instructions move through the pipeline, as text, as a picture and as a page for the browser |
+| `make wave PROG=hazard1` | Run a program and open its waveform in GTKWave |
+| `make synth CORES=v1.6 PERIOD=4.5` | Estimate clock and area in SKY130 (a few minutes) |
+| `make pnr CORES=v1.6 PERIOD=4.5` | Full layout with place and route (about 30 minutes) |
+
+`PROG` is a path, or the name of a program in the test suites. The first `make run` or `make test` downloads and builds the
+reference simulator Spike, which takes several minutes.
+
+### Choosing a core
+
+`CORES` selects one or more versions. `work`, the default, is the current RTL in `HW/RTL/`.
+
+| Name | Core |
+|---|---|
+| `v1.6` | RV32I |
+| `v1.6_zicsr_m` | with CSRs and traps, and multiplication and division (also separately: `v1.6_zicsr`, `v1.6_m`) |
+| `v1.6+i2k+d2k` | with a 2 KB instruction and a 2 KB data cache |
+
+Caches only make sense with a slow memory. To see what they bring:
+
+```bash
+make test SUITE=benchmarks CORES="v1.6 v1.6+i2k+d2k" ARGS=--slow-memory
+```
+
+### Where to read more
+
+- `HW/RTL/README.md`: how each core version works, with results
+- `Tests/README.md`: running and writing tests, other memories, pipeline diagrams
+- `SW/Programs/MRVBench/README.md`: the benchmarks
+- `HW/Synth/README.md` and `HW/Phys/README.md`: clock, area and layout
+
+---
+
 ## Current Status
 
 ### Instruction Set Simulator (ISS)
