@@ -53,7 +53,7 @@ module mrv_tb #(
   end
 
   // ---------------- DUT ----------------
-  logic                  a_valid, a_rvalid, b_valid, b_rvalid;
+  logic                  a_valid, a_ready, a_rvalid, b_valid, b_ready, b_rvalid;
   logic [ADDR_WIDTH-1:0] a_addr, b_addr;
   logic [31:0]           a_wdata, a_rdata, b_wdata, b_rdata;
   logic [3:0]            a_wstrb, b_wstrb;
@@ -65,6 +65,9 @@ module mrv_tb #(
 `endif
   mrv32_core #(`CORE_PARAMS) core (
     .clk(clk), .rst_n(rst_n),
+`ifdef HAS_READY  // v1.6 and later
+    .a_ready(a_ready), .b_ready(b_ready),
+`endif
     .a_valid(a_valid), .a_addr(a_addr), .a_wdata(a_wdata), .a_wstrb(a_wstrb),
     .a_rdata(a_rdata), .a_rvalid(a_rvalid),
     .b_valid(b_valid), .b_addr(b_addr), .b_wdata(b_wdata), .b_wstrb(b_wstrb),
@@ -73,19 +76,62 @@ module mrv_tb #(
     .illegal_instr(illegal_instr)
   );
 
+  // A request counts when the memory is ready. Older cores do not wait for that
+  logic mem_a_ready, mem_b_ready;
+  assign b_ready = mem_b_ready;
+`ifdef HAS_READY
+  localparam logic WAITS = 1'b1;
+`else
+  localparam logic WAITS = 1'b0;
+`endif
+
+  // Instruction port of the memory, behind the cache if there is one
+  localparam integer LINE_BYTES = 16;
+  logic                  ma_valid, ma_rvalid, icache_miss;
+  logic [ADDR_WIDTH-1:0] ma_addr;
+  logic [31:0]           ma_rdata;
+`ifdef ICACHE_BYTES
+  localparam integer A_WORDS = LINE_BYTES / 4;
+  mrv32_icache #(.BYTES(`ICACHE_BYTES), .LINE_BYTES(LINE_BYTES)) icache (
+    .clk(clk), .rst_n(rst_n),
+    .valid(a_valid), .ready(a_ready), .addr(a_addr), .rvalid(a_rvalid), .rdata(a_rdata),
+    .m_valid(ma_valid), .m_ready(mem_a_ready), .m_addr(ma_addr), .m_rvalid(ma_rvalid), .m_rdata(ma_rdata)
+  );
+  assign icache_miss = icache.miss;
+`else
+  localparam integer A_WORDS = 1;
+  assign a_ready     = mem_a_ready;
+  assign ma_valid    = a_valid;
+  assign ma_addr     = a_addr;
+  assign a_rvalid    = ma_rvalid;
+  assign a_rdata     = ma_rdata;
+  assign icache_miss = 1'b0;
+`endif
+
 `ifdef SLOW_MEM  // one request at a time, RD_LATENCY cycles each, instructions and data together
-  slow_mem #(.MEM_BYTES(MEM_BYTES), .ADDR_WIDTH(ADDR_WIDTH), .LATENCY(RD_LATENCY)) mem (
+  slow_mem #(.MEM_BYTES(MEM_BYTES), .ADDR_WIDTH(ADDR_WIDTH), .LATENCY(RD_LATENCY), .A_WORDS(A_WORDS)) mem (
 `elsif RANDOM_MEM  // answers after a random time, RD_LATENCY cycles at most
-  random_mem #(.MEM_BYTES(MEM_BYTES), .ADDR_WIDTH(ADDR_WIDTH), .MAX_LATENCY(RD_LATENCY)) mem (
+  random_mem #(.MEM_BYTES(MEM_BYTES), .ADDR_WIDTH(ADDR_WIDTH), .MAX_LATENCY(RD_LATENCY), .A_WORDS(A_WORDS)) mem (
 `else
   dual_port_byte_mem #(.MEM_BYTES(MEM_BYTES), .ADDR_WIDTH(ADDR_WIDTH), .RD_LATENCY(RD_LATENCY)) mem (
 `endif
     .clk(clk), .rst_n(rst_n),
-    .a_valid(a_valid), .a_addr(a_addr), .a_wdata(a_wdata), .a_wstrb(a_wstrb),
-    .a_rdata(a_rdata), .a_rvalid(a_rvalid),
-    .b_valid(b_valid), .b_addr(b_addr), .b_wdata(b_wdata), .b_wstrb(b_wstrb),
+`ifdef SLOW_MEM
+    .b_ready(mem_b_ready),
+`elsif RANDOM_MEM
+    .a_ready(mem_a_ready), .b_ready(mem_b_ready),
+`endif
+    .a_valid(ma_valid & (mem_a_ready | !WAITS)), .a_addr(ma_addr), .a_wdata(a_wdata), .a_wstrb(a_wstrb),
+    .a_rdata(ma_rdata), .a_rvalid(ma_rvalid),
+    .b_valid(b_valid & (mem_b_ready | !WAITS)), .b_addr(b_addr), .b_wdata(b_wdata), .b_wstrb(b_wstrb),
     .b_rdata(b_rdata), .b_rvalid(b_rvalid)
   );
+`ifdef SLOW_MEM
+  assign mem_a_ready = 1'b1;
+`elsif RANDOM_MEM
+`else
+  assign {mem_a_ready, mem_b_ready} = 2'b11;
+`endif
 
   sim_peripherals periph (
     .clk(clk), .periph_valid(periph_valid), .periph_addr(periph_addr),
@@ -110,7 +156,8 @@ module mrv_tb #(
   integer load_stalls = 0, store_stalls = 0, use_stalls = 0, div_stalls = 0;
 `ifdef HAS_LOAD_WAIT  // v1.6 and later: a load can hold up any instruction behind it
   always @(posedge clk) if (rst_n) begin
-    if (core.load_wait)     load_stalls = load_stalls + 1;
+    if (core.load_wait || (core.port_wait && core.mem_ren_mem)) load_stalls = load_stalls + 1;
+    else if (core.port_wait) store_stalls = store_stalls + 1;
     else if (core.div_wait) div_stalls  = div_stalls + 1;
     else if (core.load_stall && !core.redirect) use_stalls = use_stalls + 1;
   end
@@ -124,18 +171,21 @@ module mrv_tb #(
   end
 `endif
 
+  integer imisses = 0;
+  always @(posedge clk) if (rst_n && icache_miss) imisses = imisses + 1;
+
   // ---------------- Timed regions ----------------
   // Programs mark the part worth measuring by writing to BENCH_ADDR (SW/Lib/mrv32_bench.h).
   // Both ends are taken when the marker store retires.
   localparam logic [31:0] BENCH_ADDR = 32'h10000030;
   integer region = 0;
-  integer r_cycles, r_retired, r_load, r_store, r_use, r_div;
+  integer r_cycles, r_retired, r_load, r_store, r_use, r_div, r_imiss;
 
   task mark_region(input integer id);
     if (region != 0)
-      $display("\nMRV_REGION id=%0d cycles=%0d instret=%0d load=%0d store=%0d load_use=%0d div=%0d", region,
+      $display("\nMRV_REGION id=%0d cycles=%0d instret=%0d load=%0d store=%0d load_use=%0d div=%0d imiss=%0d", region,
                cycles - r_cycles, retired - r_retired, load_stalls - r_load, store_stalls - r_store,
-               use_stalls - r_use, div_stalls - r_div);
+               use_stalls - r_use, div_stalls - r_div, imisses - r_imiss);
     region    = id;
     r_cycles  = cycles;
     r_retired = retired;
@@ -143,6 +193,7 @@ module mrv_tb #(
     r_store   = store_stalls;
     r_use     = use_stalls;
     r_div     = div_stalls;
+    r_imiss   = imisses;
   endtask
 
   // ---------------- Commit log ----------------
@@ -159,8 +210,8 @@ module mrv_tb #(
       done = 1;
       $fdisplay(log_fd, "END %s", reason);
       $fclose(log_fd);
-      $display("\nMRV_STATS cycles=%0d instret=%0d load=%0d store=%0d load_use=%0d div=%0d end=%s", cycles, retired,
-               load_stalls, store_stalls, use_stalls, div_stalls, reason);
+      $display("\nMRV_STATS cycles=%0d instret=%0d load=%0d store=%0d load_use=%0d div=%0d imiss=%0d end=%s", cycles, retired,
+               load_stalls, store_stalls, use_stalls, div_stalls, imisses, reason);
       $finish;
     end
   endtask

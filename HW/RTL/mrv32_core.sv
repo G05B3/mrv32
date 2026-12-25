@@ -54,6 +54,7 @@ module mrv32_core #(
     input logic rst_n,
 
     output logic                  a_valid,
+    input  logic                  a_ready,  // the request is accepted; tie to 1 for a memory that always does
     output logic [ADDR_WIDTH-1:0] a_addr,
     output logic [31:0]           a_wdata,
     output logic [3:0]            a_wstrb,
@@ -61,6 +62,7 @@ module mrv32_core #(
     input  logic                  a_rvalid,
     
     output logic                  b_valid,
+    input  logic                  b_ready,  // same for loads and stores
     output logic [ADDR_WIDTH-1:0] b_addr,
     output logic [31:0]           b_wdata,
     output logic [3:0]            b_wstrb,
@@ -94,8 +96,9 @@ logic        predict;
 logic [31:0] predict_target;
 
 logic load_wait;        // the oldest load has no data yet: everything up to it waits
+logic port_wait;        // the memory does not accept the load or store in MEM yet
 logic div_wait;         // a division in MEM is not finished: MEM and earlier wait
-logic stall;            // either of them
+logic stall;            // any of them
 logic load_stall;       // an operand is not ready yet: hold IF/ID, bubble into EX
 logic load_unsigned;
 logic true_instr_valid; // the instruction in MEM completes this cycle without trapping
@@ -106,7 +109,7 @@ logic btb_update, take_branch;
 logic [31:0] jal_target;
 
 /** Fetch **/
-mrv32_fetch #(.DEPTH(FETCH_DEPTH), .BTB_ENTRIES(BTB_ENTRIES)) fetch(.clk(clk), .rst_n(rst_n), .a_rvalid(a_rvalid), .a_valid(a_valid), .a_addr(a_addr),
+mrv32_fetch #(.DEPTH(FETCH_DEPTH), .BTB_ENTRIES(BTB_ENTRIES)) fetch(.clk(clk), .rst_n(rst_n), .a_rvalid(a_rvalid), .a_valid(a_valid), .a_ready(a_ready), .a_addr(a_addr),
                 .a_wdata(a_wdata), .a_wstrb(a_wstrb), .a_rdata(a_rdata), .instr(instr_if), .pc(pc_if),
                 .instr_valid(instr_valid_fetch), .flush(redirect | predict), .flush_target(redirect ? redirect_target : predict_target), .stall(stall | load_stall),
                 .pred(pred_if), .update(btb_update), .update_pc(pc_mem), .update_taken(take_branch), .update_target(jal_target), .update_pred(pred_mem));
@@ -484,7 +487,7 @@ logic [31:0] load_data;
 assign lsu_done = mem_valid_mem & !mem_misaligned & !stall;
 
 /** LSU (request in MEM, response in the last stage before WB) **/
-mrv32_lsu lsu(.valid(lsu_done), .is_store(mem_wen_mem), .size(mem_wstrb_mem), .addr(alu_result_mem), .store_data(rs2_mem),
+mrv32_lsu lsu(.valid(mem_valid_mem & !mem_misaligned & !load_wait), .is_store(mem_wen_mem), .size(mem_wstrb_mem), .addr(alu_result_mem), .store_data(rs2_mem),
               .b_valid(b_valid), .b_addr(b_addr), .b_wdata(b_wdata), .b_wstrb(b_wstrb),
               .rsp_expected(mw_request[LOAD_STAGES]), .rsp_size(mw_size[LOAD_STAGES]), .rsp_unsigned(mw_unsigned[LOAD_STAGES]),
               .rsp_offset(mw_result[LOAD_STAGES][1:0]), .b_rdata(b_rdata), .load_data(load_data));
@@ -504,8 +507,9 @@ mrv32_periph_decoder #(
 
 
 assign load_wait = mw_request[LOAD_STAGES] & !b_rvalid;
+assign port_wait = b_valid & !b_ready;
 assign div_wait  = div_request & !div_done;
-assign stall     = load_wait | div_wait;
+assign stall     = load_wait | port_wait | div_wait;
 
 logic [4:0] rd_addr_wb;
 logic instr_valid_wb, reg_wen_wb, mem_ren_wb;
@@ -515,7 +519,7 @@ logic illegal_wb;
 assign true_instr_valid = instr_valid_mem & !trap & !stall;
 
 // Stages between MEM and WB. Each assignment shifts by one stage: MEM enters at 1 and what
-// was in the last one drops out. A division that is not finished sends a bubble.
+// was in the last one drops out. If the instruction in MEM has to wait there, a bubble enters.
 always_ff @(posedge clk) begin
     if (!rst_n) begin
         mw_valid   <= '0;
@@ -528,7 +532,7 @@ always_ff @(posedge clk) begin
         mw_illegal <= {mw_illegal, trap & (!ZICSR | (trap_cause == CAUSE_ILLEGAL_INSTR))};
         mw_reg_wen <= {mw_reg_wen, true_instr_valid & reg_wen_mem};
         mw_load    <= {mw_load,    true_instr_valid & mem_ren_mem};
-        mw_request <= {mw_request, b_valid & mem_ren_mem};
+        mw_request <= {mw_request, b_valid & b_ready & mem_ren_mem};
     end
     if (!load_wait) begin
         mw_unsigned <= {mw_unsigned, load_unsigned_mem};

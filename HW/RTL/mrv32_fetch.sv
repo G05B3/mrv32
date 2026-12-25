@@ -1,5 +1,5 @@
 //==============================================================================
-// Module: mrv32_fetch v1.4
+// Module: mrv32_fetch v1.6
 //------------------------------------------------------------------------------
 // Description:
 //   Instruction fetch unit for MRV32.
@@ -22,8 +22,8 @@
 //     straight to the pipeline.
 //
 // Memory assumptions:
-//   - Requests are always accepted; responses come back in order, at least one
-//     cycle after the request.
+//   - A request counts only while a_ready is high. It may change until then.
+//   - Responses come back in order, at least one cycle after the request.
 //
 // Author: Martim Bento
 // Date  : 25/12/2026
@@ -39,6 +39,7 @@ module mrv32_fetch #(
     input  logic                  rst_n,
 
     output logic                  a_valid,
+    input  logic                  a_ready,
     output logic [ADDR_WIDTH-1:0] a_addr,
     output logic [31:0]           a_wdata,
     output logic [3:0]            a_wstrb,
@@ -83,8 +84,10 @@ module mrv32_fetch #(
 
     // ---------------- Request ----------------
     logic [31:0] req_addr;
+    logic        accepted;
     assign req_addr = flush ? flush_target : next_addr;
     assign a_valid  = rst_n && (flush || (used < DEPTH));
+    assign accepted = a_valid && a_ready;
     assign a_addr   = req_addr[ADDR_WIDTH-1:0];
     assign a_wdata  = 32'd0;
     assign a_wstrb  = WSTRB_NONE;
@@ -118,33 +121,33 @@ module mrv32_fetch #(
             pc_next    <= 32'd0;
             pc_head    <= 32'd0;
         end else begin
-            looking_up <= a_valid;
-            if (a_valid) begin
+            looking_up <= accepted;
+            if (accepted) begin
                 pc_last  <= req_addr;
                 pc_next  <= req_addr + 32'd4;
                 last_ptr <= flush ? '0 : req_ptr;
             end else begin
-                pc_next  <= next_addr;   // remember the prediction until there is room
+                pc_next  <= req_addr;    // remember the prediction or flush until there is room
             end
-            inflight <= inflight + (a_valid ? 1'b1 : 1'b0) - (a_rvalid ? 1'b1 : 1'b0);
+            inflight <= inflight + (accepted ? 1'b1 : 1'b0) - (a_rvalid ? 1'b1 : 1'b0);
 
             if (flush) begin
-                req_ptr <= 1'b1;         // the target takes slot 0
+                req_ptr <= accepted ? 1'b1 : 1'b0; // the target takes slot 0
                 wr_ptr  <= '0;
                 rd_ptr  <= '0;
-                used    <= 1'b1;
+                used    <= accepted ? 1'b1 : 1'b0;
                 filled  <= '0;
                 drop    <= inflight - (a_rvalid ? 1'b1 : 1'b0);
                 pc_head <= flush_target;
             end else begin
-                if (a_valid)                 req_ptr <= req_ptr + 1'b1;
+                if (accepted)                req_ptr <= req_ptr + 1'b1;
                 if (a_rvalid && (drop != 0)) drop    <= drop - 1'b1;
                 if (response)                wr_ptr  <= wr_ptr + 1'b1;
                 if (deliver) begin
                     rd_ptr  <= rd_ptr + 1'b1;
                     pc_head <= slot_pred.taken ? {pc_head[31:ADDR_WIDTH], slot_pred.target, 2'b00} : pc_head + 32'd4;
                 end
-                used   <= used   + (a_valid  ? 1'b1 : 1'b0) - (deliver ? 1'b1 : 1'b0);
+                used   <= used   + (accepted ? 1'b1 : 1'b0) - (deliver ? 1'b1 : 1'b0);
                 filled <= filled + (response ? 1'b1 : 1'b0) - (deliver ? 1'b1 : 1'b0);
             end
         end

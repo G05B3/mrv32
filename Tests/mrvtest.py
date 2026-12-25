@@ -206,6 +206,19 @@ VARIANTS = {"v1.31b": ("v1.31", ".ZICSR(0)"), "v1.4b": ("v1.4", ".ZICSR(0)"),
             "v1.5b": ("v1.5", ".ZICSR(0)"), "v1.5i": ("v1.5", ".RV32M(0)")}
 
 
+def cache_config(core):
+    """Splits work+i2k into the core name and its cache sizes in bytes."""
+    name, *caches = core.split("+")
+    sizes = {}
+    for c in caches:
+        m = re.fullmatch(r"(i)(\d+)(k?)", c)
+        size = int(m[2]) * (1024 if m[3] else 1) if m else 0
+        if size < 32 or size & (size - 1):
+            raise TestError(f"'{c}' in '{core}' is not a cache: use +i and a power of two of at least 32 bytes, as in work+i2k")
+        sizes[m[1]] = size
+    return name, sizes
+
+
 def core_config(core):
     """Folder name and parameters of a core name such as work_zicsr_m."""
     if core in VARIANTS:
@@ -216,14 +229,17 @@ def core_config(core):
 
 def build_core(core, args):
     latency = args.slow_memory or args.random_memory or args.mem_latency
-    source_name, params = core_config(core)
+    core_name, caches = cache_config(core)
+    if caches and not (args.slow_memory or args.random_memory):
+        raise TestError("caches need --slow-memory (or --random-memory): the ideal memory is as fast as a cache")
+    source_name, params = core_config(core_name)
     d = RTL if source_name == "work" else RTL / f"core_{source_name}"
     if not d.is_dir():
         d = Path(source_name).resolve()
     if not (d / "mrv32_core.sv").is_file():
         raise TestError(f"no core '{core}'")
     pkg, top = d / "mrv32_pkg.sv", d / "mrv32_core.sv"
-    middle = sorted(p for p in d.glob("mrv32_*.sv") if p not in (pkg, top))
+    middle = sorted(p for p in d.glob("mrv32_*.sv") if p not in (pkg, top) and p.name != "mrv32_icache.sv")
     srcs = [pkg, *middle, top, RTL / ("mem_slow.sv" if args.slow_memory else "mem_random.sv" if args.random_memory else "mem_dual_port.sv"), RTL / "peripherals.sv", SIM / "mrv_tb.sv"]
     version = subprocess.run(["iverilog", "-V"], capture_output=True, text=True).stdout.split("\n")[0] \
         if shutil.which("iverilog") else ""
@@ -237,6 +253,13 @@ def build_core(core, args):
         flush = "redirect" if "redirect" in source else "take_branch"
         defines = ["-DHAS_LOAD_STALL", f"-DFLUSH_SIGNAL=core.{flush}"]
     profile = bool(defines)
+    if "a_ready" in source:
+        defines.append("-DHAS_READY")
+    elif caches:
+        raise TestError(f"{core_name} cannot work with a cache (v1.6 and later can)")
+    if "i" in caches:
+        srcs.insert(1, d / "mrv32_icache.sv")
+        defines.append(f"-DICACHE_BYTES={caches['i']}")
     if params:
         defines.append(f"-DCORE_PARAMS={params}")
     if args.slow_memory:
@@ -424,11 +447,12 @@ def run_reference(kind, ref, d, max_instrs, has_m, expect):
 
 
 def make_stats(values, profile):
-    cycles, instret, load, store, use, div = map(int, values)
+    cycles, instret, load, store, use, div, imiss = map(int, values)
     stats = {"cycles": cycles, "instret": instret, "cpi": round(cycles / max(instret, 1), 3)}
     if profile:
         stats["lost"] = {"load": load, "store": store, "load_use": use, "divide": div,
                          "refetch": cycles - instret - load - store - use - div}
+        stats["imiss"] = imiss
     return stats
 
 
@@ -492,13 +516,13 @@ def run_one(test, core, refs, args, git):
             plus.append("+VCD=wave.vcd")
         r = sh(["vvp", "-n", core["path"], *plus], cwd=d)
         (d / "rtl.out").write_text(r.stdout + r.stderr)
-        if m := re.search(r"MRV_STATS cycles=(\d+) instret=(\d+) load=(\d+) store=(\d+) load_use=(\d+) div=(\d+)", r.stdout):
+        if m := re.search(r"MRV_STATS cycles=(\d+) instret=(\d+) load=(\d+) store=(\d+) load_use=(\d+) div=(\d+) imiss=(\d+)", r.stdout):
             stats = make_stats(m.groups(), core["profile"])
             regions = re.findall(r"MRV_REGION id=(\d+) cycles=(\d+) instret=(\d+) load=(\d+) store=(\d+) "
-                                 r"load_use=(\d+) div=(\d+)", r.stdout)
+                                 r"load_use=(\d+) div=(\d+) imiss=(\d+)", r.stdout)
             if regions:  # report the timed part only; keep the whole program as "total"
                 total = stats
-                stats = make_stats([sum(int(g[i]) for g in regions) for i in range(1, 7)], core["profile"])
+                stats = make_stats([sum(int(g[i]) for g in regions) for i in range(1, 8)], core["profile"])
                 stats["total"] = total
                 stats["regions"] = [{"id": int(g[0]), **make_stats(g[1:], core["profile"])} for g in regions]
             stats["mix"] = instruction_mix(d / "rtl.log", d / "prog.hex", bool(regions))
@@ -670,6 +694,12 @@ def metric_tables(by_test, cores, profile):
               "(late use = waiting for the result of a load, CSR read, multiplication or division;\n"
               " fetch = waiting for instructions after branches, jumps and traps, or for a slow memory)",
               ["", "core", "cycles", "working", "load", "store", "late use", "divide", "fetch", "per load", "per jump"], rows)
+
+
+    rows = [[t, c, r["imiss"], f"{1000 * r['imiss'] / max(r['instret'], 1):.1f}"]
+            for t, row in shown.items() for c in cores if "+" in c and "imiss" in (r := row.get(c, {}))]
+    if rows:
+        table("Instruction cache misses, and misses per 1000 instructions", ["", "core", "misses", "per 1000"], rows)
 
 
 def write_csv(path, results):

@@ -9,17 +9,21 @@
 //   - Instructions and data share one memory, which serves one request at a time.
 //     Data goes first
 //   - Every request, read or write, keeps it busy for LATENCY cycles
+//   - With A_WORDS > 1, an instruction request reads that many words in a row (a cache
+//     line). The others follow the first one cycle apart
 //
 // Notes:
-//   The ports have no way to refuse a request, so requests that must wait are queued here.
-//   The core limits the reads it has open, but the queue for writes has no limit: this is
-//   kinder to a core without a cache than real hardware would be.
+//   Requests that must wait are queued here. For data there is room for B_QUEUE of them, and
+//   b_ready is low when it is full. Cores before v1.6 have no such input and just send more,
+//   which is accepted. The fetch unit and the cache limit instruction requests themselves.
 //==============================================================================
 
 import mrv32_pkg::*;
 
 module slow_mem #(
     parameter integer LATENCY = 10,
+    parameter integer A_WORDS = 1,
+    parameter integer B_QUEUE = 4,
     parameter int MEM_BYTES = 1024*1024,
     parameter int ADDR_WIDTH = $clog2(MEM_BYTES)
 ) (
@@ -34,6 +38,7 @@ module slow_mem #(
     output logic                  a_rvalid,
 
     input  logic                  b_valid,
+    output logic                  b_ready,
     input  logic [ADDR_WIDTH-1:0] b_addr,
     input  logic [31:0]           b_wdata,
     input  logic [3:0]            b_wstrb,
@@ -46,8 +51,10 @@ module slow_mem #(
     logic [ADDR_WIDTH-1:0]    a_queue [$];
     logic [ADDR_WIDTH+36-1:0] b_queue [$];   // address, data, strobes
 
+    initial b_ready = 1'b1;
     logic                  busy = 1'b0, is_data;
-    integer                left;             // cycles until the current request is done
+    integer                left;             // cycles until the next word
+    integer                words;            // words after that one
     logic [ADDR_WIDTH-1:0] addr;
     logic [31:0]           wdata;
     logic [3:0]            wstrb;
@@ -61,17 +68,17 @@ module slow_mem #(
 
             if (!busy && b_queue.size() > 0) begin
                 {addr, wdata, wstrb} = b_queue.pop_front();
-                busy = 1'b1; is_data = 1'b1; left = LATENCY;
+                busy = 1'b1; is_data = 1'b1; left = LATENCY; words = 0;
             end else if (!busy && a_queue.size() > 0) begin
                 addr = a_queue.pop_front();
                 wstrb = 4'b0000;
-                busy = 1'b1; is_data = 1'b0; left = LATENCY;
+                busy = 1'b1; is_data = 1'b0; left = LATENCY; words = A_WORDS - 1;
             end
 
             if (busy) begin
                 left = left - 1;
                 if (left == 0) begin
-                    busy = 1'b0;
+                    busy = (words != 0);
                     for (int i = 0; i < 4; i++)
                         if (wstrb[i]) mem[addr + i] = wdata[8*i +: 8];
                     if (is_data) begin
@@ -81,8 +88,12 @@ module slow_mem #(
                         a_rdata  <= {mem[addr+3], mem[addr+2], mem[addr+1], mem[addr]};
                         a_rvalid <= 1'b1;
                     end
+                    addr  = addr + 4;
+                    words = words - 1;
+                    left  = 1;
                 end
             end
+            b_ready <= (b_queue.size() < B_QUEUE);
         end
     end
 endmodule

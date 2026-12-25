@@ -5,6 +5,8 @@
 //   Simulation memory for finding bugs. Has the same ports as dual_port_byte_mem and also
 //   accepts a request on each port in every cycle, but each answer takes a random time
 //   between 2 and MAX_LATENCY cycles, and about half of them the shortest. Answers stay in order.
+//   The ready signals are low in about a quarter of the cycles, for cores that have them (v1.6 on).
+//   With A_WORDS > 1, an instruction request reads that many words in a row (a cache line).
 //   The delays are the same in every run.
 //==============================================================================
 
@@ -12,6 +14,7 @@ import mrv32_pkg::*;
 
 module random_mem #(
     parameter integer MAX_LATENCY = 8,
+    parameter integer A_WORDS = 1,
     parameter int MEM_BYTES = 1024*1024,
     parameter int ADDR_WIDTH = $clog2(MEM_BYTES)
 ) (
@@ -19,6 +22,7 @@ module random_mem #(
     input  logic                  rst_n,
 
     input  logic                  a_valid,
+    output logic                  a_ready,
     input  logic [ADDR_WIDTH-1:0] a_addr,
     input  logic [31:0]           a_wdata,   // the instruction port only reads
     input  logic [3:0]            a_wstrb,
@@ -26,6 +30,7 @@ module random_mem #(
     output logic                  a_rvalid,
 
     input  logic                  b_valid,
+    output logic                  b_ready,
     input  logic [ADDR_WIDTH-1:0] b_addr,
     input  logic [31:0]           b_wdata,
     input  logic [3:0]            b_wstrb,
@@ -37,7 +42,8 @@ module random_mem #(
 
     logic [63:0] a_queue [$], b_queue [$];   // earliest cycle for the answer, data
     logic [31:0] now = 0, a_due, b_due, a_word, b_word;
-    integer      a_seed = 1, b_seed = 2;
+    integer      a_seed = 1, b_seed = 2, ready_seed = 3;
+    initial {a_ready, b_ready} = 2'b11;
 
     function automatic logic [31:0] delay(input logic [31:0] r);
         return r[0] ? 32'd2 : 32'd2 + (r[31:8] % (MAX_LATENCY - 1));
@@ -47,11 +53,14 @@ module random_mem #(
         now = now + 1;
         a_rvalid <= 1'b0;
         b_rvalid <= 1'b0;
+        a_ready  <= ($random(ready_seed) & 32'h300) != 0;
+        b_ready  <= ($random(ready_seed) & 32'h300) != 0;
         if (rst_n) begin
-            if (a_valid) begin
-                a_due = now + delay($random(a_seed)) - 1;
-                a_queue.push_back({a_due, mem[a_addr+3], mem[a_addr+2], mem[a_addr+1], mem[a_addr]});
-            end
+            if (a_valid)
+                for (int w = 0; w < 4*A_WORDS; w += 4) begin
+                    a_due = now + delay($random(a_seed)) - 1;
+                    a_queue.push_back({a_due, mem[a_addr+w+3], mem[a_addr+w+2], mem[a_addr+w+1], mem[a_addr+w]});
+                end
             if (b_valid && b_wstrb == 4'b0000) begin
                 b_due = now + delay($random(b_seed)) - 1;
                 b_queue.push_back({b_due, mem[b_addr+3], mem[b_addr+2], mem[b_addr+1], mem[b_addr]});
