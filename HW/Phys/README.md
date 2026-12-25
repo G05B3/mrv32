@@ -29,7 +29,8 @@ Both built for 5.0 ns. v1.31b is the same core without Zicsr.
 | Netlist matches the RTL | yes, 6 programs | yes, 3 programs |
 
 Tried: 5.0 ns (missed by 0.18 and 0.14 ns) and 5.2 to 6.2 ns in steps of 0.2. The same target hides that v1.31b could go faster,
-see `HW/Synth/README.md`. The slowest path of both forwards a result into the ALU.
+see `HW/Synth/README.md`. The slowest path of v1.31 decides in MEM whether there is an exception and, if so,
+clears the EX/MEM register. In v1.31b it computes PC + 4 for a jump in MEM and forwards it through the ALU.
 
 ## Results for v1.3
 

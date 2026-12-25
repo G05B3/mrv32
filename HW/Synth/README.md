@@ -50,7 +50,7 @@ What limits the clock:
 - v1.0, v1.1: selecting the operands (register file, forwarding) and using the ALU in the same cycle (EX).
 - v1.2: reading a CSR in MEM and forwarding it through the ALU in EX.
 - v1.3: load data arriving from memory in MEM and forwarded through the ALU in EX. Fetch address prediction is close behind.
-- v1.31, v1.31b: a result in WB forwarded through the ALU in EX. Fetch address prediction takes about as long in v1.31b, and slightly less in v1.31.
+- v1.31, v1.31b: the return address of a jump (PC + 4), added in WB and forwarded through the ALU in EX in the same cycle. Fetch address prediction takes about as long in v1.31b, and slightly less in v1.31.
 
 ## Assumptions
 
