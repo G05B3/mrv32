@@ -18,6 +18,7 @@ HW/
     ├── core_v1.3/
     ├── core_v1.31/
     ├── core_v1.4/
+    ├── core_v1.5/
     └── <current RTL sources>
 ```
 
@@ -347,6 +348,44 @@ Differences of a few percent are noise.
 - **Buffer:** 4 is as good as 8 for memory latencies of 2 and 3. At 4 and 5, three kernels took up to 7% and 12% more cycles, so slower memory needs 8 again.
 
 The parameters can still be changed; the combinations above pass the tests. To try others, change the defaults in `mrv32_core.sv`.
+
+---
+
+## v1.5 — M Extension
+
+v1.5 adds hardware multiplication and division (RV32M) to v1.4. The parameter `RV32M` of `mrv32_core` leaves it out when 0.
+
+| Name | Zicsr | M |
+|---|---|---|
+| **v1.5** | yes | yes |
+| **v1.5b** | no | yes |
+| **v1.5i** | yes | no: same behaviour and cycle counts as v1.4 |
+
+### Multiplier
+
+`mrv32_mul.sv` computes `MUL`, `MULH`, `MULHSU` and `MULHU`. It starts one multiplication per cycle.
+
+- Long multiplication in binary gives 32 shifted rows, plus two that correct for negative operands.
+- Eight layers of full adders reduce the 34 rows to 2: each turns three rows into two with the same sum, without passing carries along. Only the last two rows need a real 64-bit addition.
+- Four layers are in EX. The other four and the addition are in MEM.
+
+A first version used four 16x16 products written with `*`. It was correct, but every product and every sum passed its carries all the way through, and the clock dropped from 217 to 135 MHz.
+
+### Divider
+
+`mrv32_div.sv` computes `DIV`, `DIVU`, `REM` and `REMU` by long division, one bit per cycle. The pipeline stalls in MEM until it is done.
+
+### Cost in cycles
+
+| Event | Cycles lost |
+|---|---|
+| Multiplication | 0 |
+| Multiplication or division followed by an instruction that uses the result | 1 |
+| Division | 33 |
+
+### Results
+
+C programs only gain if they are compiled for M, which the test runner does for cores that have it. The benchmarks that multiply then need 2.3x (`conv2d`), 4.6x (`dotprod`) and 5.4x (`matmul`) fewer cycles than on v1.4, where every multiplication is a call to a software routine. The other eight do not change. No MRVBench program spends noticeable time dividing. M adds about a third to the cell area and the clock stays within about 5% (`HW/Synth/README.md`).
 
 ---
 

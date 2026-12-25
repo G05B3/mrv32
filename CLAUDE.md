@@ -10,7 +10,7 @@ The Roadmap and Long-Term Goals in `README.md` are loose ideas, not decisions. D
 ## Layout
 
 - `HW/RTL/*.sv`: the **working copy** of the core; edit here.
-- `HW/RTL/core_v1.0/`, `core_v1.1/`, `core_v1.2/`, `core_v1.3/`, `core_v1.31/`, `core_v1.4/`: frozen snapshots for comparison; don't edit. New RTL features become a new `core_v<version>` snapshot with a section in `HW/RTL/README.md`.
+- `HW/RTL/core_v1.0/`, `core_v1.1/`, `core_v1.2/`, `core_v1.3/`, `core_v1.31/`, `core_v1.4/`, `core_v1.5/`: frozen snapshots for comparison; don't edit. New RTL features become a new `core_v<version>` snapshot with a section in `HW/RTL/README.md`.
 - `HW/RTL/mem_dual_port.sv`, `peripherals.sv`: simulation memory (2-cycle reads) and UART/TOHOST model, shared by all core versions.
 - `HW/RTL/instant_mem.sv`: zero-latency alternative that defines the same module name; never compile both. Does not work with v1.3 and later.
 - `Tests/`: test runner (`mrvtest.py`), YAML suites, random program generator. Format described in `Tests/README.md`.
@@ -21,12 +21,13 @@ The Roadmap and Long-Term Goals in `README.md` are loose ideas, not decisions. D
 
 ## Architecture
 
-- RV32I. v1.2 adds Zicsr, machine-mode exceptions and FENCE as a no-op; no interrupts. No M extension: C code uses `-march=rv32i_zicsr -mabi=ilp32` and gets multiply/divide from `-lgcc`.
+- RV32I. v1.2 adds Zicsr, machine-mode exceptions and FENCE as a no-op; no interrupts. v1.5 adds M. `mrvtest.py` compiles C with `-march=rv32im_zicsr` for cores with M (compared with Spike, since the ISS stays RV32I) and `rv32i_zicsr` for the others, which get multiply/divide from `-lgcc`.
 - v1.0: one instruction in flight. v1.1: 5-stage in-order pipeline (IF/ID/EX/MEM/WB) with MEM->EX and WB->EX forwarding, a load-use stall, and branches/jumps resolved in MEM.
 - v1.2: same pipeline; CSR accesses, exceptions and `mret` happen in MEM and share the branch flush (`redirect`).
 - Up to v1.3 the register file is read in EX. From v1.31 on it is read in ID, which also picks the forwarding source; load and CSR results are forwarded from WB only, with a one-cycle stall if used right away.
-- `ZICSR` (parameter of `mrv32_core`, v1.31 on): 0 leaves out CSRs and traps, and any exception stops the core with `illegal_instr`. The tools call this configuration `v1.31b`, `v1.4b`, or `workb` for the working copy.
+- `ZICSR` (parameter of `mrv32_core`, v1.31 on): 0 leaves out CSRs and traps, and any exception stops the core with `illegal_instr`. `RV32M` (v1.5 on): 0 leaves out the M extension. The tools use a final `b` for no Zicsr and a final `i` for no M: `v1.5b`, `v1.5i`, `workb`, `worki`.
 - v1.4 fetch: a BTB (`mrv32_btb.sv`) predicts the request after the current one; its tags are partial, so any instruction can carry a prediction and MEM checks them all. There is no static prediction in ID by default. Parameters `BTB_ENTRIES`, `STATIC_PREDICT`, `FETCH_DEPTH`; the measurements behind the defaults are in `HW/RTL/README.md`.
+- M: the multiplier works in EX and MEM without stalling, the divider stalls in MEM. Their results are forwarded from WB only, like loads. The multiplier's adder tree is written out by hand because `*` was far too slow.
 - The LSU is blocking: loads stall the pipeline until the data arrives. From v1.3 on, requests are sent in the first MEM cycle and stores do not stall.
 - v1.3 fetch: a flush empties the buffer and refetches in the same cycle, dropping stale responses. JAL and backward branches are predicted taken in ID (`predict`); MEM fixes mispredictions (`redirect`). Up to v1.2, wrong-path entries drained one by one.
 - Bubbles must be real NOPs: the hazard logic uses the decoded fields without checking the valid bit.
@@ -54,7 +55,7 @@ make synth CORES=v1.3 PERIOD=5.0             # clock and area estimate, 2-4 min 
 make pnr CORES=v1.3 PERIOD=6.5               # full layout, about 30 min
 ```
 
-Run `make test` after any RTL or ISS change (with `CORES="work workb"` for RTL). It compares ISS and RTL at every retired instruction and exits non-zero on failure. On first use, suites download the pinned riscv-tests and build Spike (several minutes).
+Run `make test` after any RTL or ISS change (with `CORES="work workb worki"` for RTL). It compares ISS and RTL at every retired instruction and exits non-zero on failure. On first use, suites download the pinned riscv-tests and build Spike (several minutes).
 
 ## Gotchas
 
@@ -62,7 +63,7 @@ Run `make test` after any RTL or ISS change (with `CORES="work workb"` for RTL).
 - `mrv_tb.sv` reads internal core signals (its "Core probes" section), so renaming those in the core breaks it.
 - `test3.s` and `test7.s` are expected failures: they use the MMIO region as RAM. The ISS stores and returns that data, while the RTL returns 0 for MMIO loads.
 - The synthesis front end is stricter than Icarus. Options in `HW/Synth/config.mk` let the frozen cores through.
-- Icarus silently creates a wire for any undeclared name in a port connection, including package constants. Declare signals before use.
+- Icarus silently creates a wire for any undeclared name in a port connection, including package constants. `mrvtest.py` refuses to build such RTL; compute the value in a declared signal instead.
 - v1.0 and v1.1 have known illegal-instruction bugs, marked `xfail` in `Tests/suites/directed.yaml`: v1.1 never stops on them, and v1.0 misses encodings with a bad `funct3`/`funct7`.
 - `SW/ISS/Makefile` regenerates the memory map header into `SW/ISS/include/` (lowercase), but the tracked one that everything uses is `SW/ISS/Include/`. After changing `memmap.mk`, copy it over.
 - Stale, ignore: `core_tb.sv`, `lsu_tb`, `mem_tb`, `validate.sv`, and `HW/RTL/full.sv` (all sources pasted together for sharing with an AI chat).

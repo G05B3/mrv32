@@ -23,6 +23,8 @@ for name, pins in re.findall(r"^\s*sky130_fd_sc_hd__\w*df\w+\s+\\(\S+)\s*\((.*?)
         name = f"{m[1]}[{7 - int(m[2])}]"
     elif m := re.fullmatch(r"(fetch\.btb\.gen_table\.targets\[\d+\])\[(\d+)\]", name):  # declared as [..:2], named from 0
         name = f"{m[1]}[{int(m[2]) + 2}]"
+    elif m := re.fullmatch(r"(gen_m\.mul\.saved)\[(\d+)\]", name):  # 8 rows of 64 bits, numbered in one go
+        name = f"{m[1]}[{int(m[2]) // 64}][{int(m[2]) % 64}]"
     rtl.append("rtl." + name)
     gates.append(re.search(r"\.Q\s*\((.*?)\)\s*(?:,|$)", pins, re.S)[1].strip() + " ")
 

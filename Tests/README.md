@@ -4,9 +4,9 @@
 line per retired instruction: PC, register write, store), and the runner reports the first line that
 differs. There are two references:
 
-- `iss` (default): the MRV32 ISS, for RV32I programs. If a program uses CSR or trap instructions, the
-  test aborts with an error that says to use Spike.
-- `spike`: the RISC-V reference simulator, for programs that use CSRs and traps. `make spike` builds
+- `iss` (default): the MRV32 ISS, for RV32I programs. If a program uses CSR or trap instructions, or
+  the M extension, the test aborts with an error that says to use Spike.
+- `spike`: the RISC-V reference simulator, for programs that use CSRs, traps or M. `make spike` builds
   a pinned version into `third_party/`; it needs `sudo apt install device-tree-compiler`.
 
 ```bash
@@ -33,6 +33,10 @@ make sim PROG=my_program.c ARGS=--wave      # ... and open GTKWave
 Programs print with `mrv_printf` (`#include "mrv32_printf.h"`), which writes to the UART address. The last line
 shows the exit code (what `main` returns), instructions and cycles. Simulation is slow, roughly 10,000 cycles per
 second. `make run` also shows the output, next to the comparison with the reference.
+
+C programs are compiled with the M extension for cores that have it (v1.5 on), and then compared with
+Spike instead of the ISS. `--ref iss` or `--no-m` compiles them without it. So cores with and without M run different
+code in a comparison, which is the point: it shows what M brings.
 
 Two options for performance work (pass them with `ARGS="..."` when using make):
 
@@ -70,7 +74,7 @@ tests:
     asm: |
       li x1, 5
       1: j 1b
-  - random: {seeds: [1, 40], length: 300}   # csr: true adds CSR instructions and traps
+  - random: {seeds: [1, 40], length: 300}   # csr: true adds CSR instructions and traps, m: true multiplications and divisions
   - source: SW/Programs/SimpleBench/test3.s
     xfail: why it fails      # or per core: {v1.1: why it fails}
 ```
@@ -78,7 +82,7 @@ tests:
 `expect` is one of `tohost <code>`, `loop` (the same PC retired twice in a row), `illegal`, or
 `limit` (reached `max_instrs`). Without it, any ending except `limit` is accepted, as long as both
 sides agree. `illegal` only applies to `iss` tests: with the other references the core takes its trap.
-Cores without Zicsr (`v1.31b`, `v1.4b`, `workb`) have no traps, so there it also works with `reference: none`.
+Cores without Zicsr (a final `b`, like `v1.5b` or `workb`) have no traps, so there it also works with `reference: none`.
 A test marked `xfail` that starts passing is reported as `XPASS` and counts as a failure.
 
 ## Benchmarks
@@ -102,8 +106,8 @@ Every run prints instructions, cycles and CPI. For programs with marked regions 
 - **Cycles in each region**, for programs that have several.
 - **Instruction mix**: loads, stores, branches, jumps, and how many of the branches are taken. It depends
   on the program, not on the core.
-- **Where the cycles go**: working (one cycle per instruction), load and store stalls, load-use stalls, and
-  refetching. Also the average cycles lost per load and per taken branch or jump. v1.1 and later.
+- **Where the cycles go**: working (one cycle per instruction), load and store stalls, waiting for a late result,
+  divisions, refetching. Also the average cycles lost per load and per taken branch or jump. v1.1 and later.
 
 `ARGS=--profile` shows the last two for every program, not only those with marked regions.
 

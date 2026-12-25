@@ -57,7 +57,7 @@ wave: $(if $(SPIKE),,$(if $(filter iss,$(REF)),,spike))
 PERIOD ?= 5.0
 BENCH  ?=
 FLOW_CORES := $(or $(CORES),work)
-GATE_TESTS := $(foreach n,1 2 3 4 5,random_$(n)_300 random_csr_$(n)_300)
+GATE_TESTS := $(foreach n,1 2 3 4 5,random_$(n)_300 random_csr_$(n)_300 random_m_$(n)_300)
 
 synth:
 	set -e; $(foreach c,$(FLOW_CORES),HW/Synth/run.sh $(c) cts $(PERIOD);) python3 HW/Synth/report.py
