@@ -83,5 +83,5 @@ tests:
       2: j 2b
 
   # Timing-dependent, so self-checking instead of compared
-  - {source: SW/Programs/CSR/counters.s, reference: none, expect: tohost 0}
+  - {source: SW/Programs/CSR/counters.s, reference: none, expect: tohost 0, fast_memory: true}
   - {source: SW/Programs/CSR/cpi.c, reference: none, expect: tohost 0, cflags: -O1}

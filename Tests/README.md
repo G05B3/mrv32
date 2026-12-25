@@ -42,6 +42,8 @@ Two options for performance work (pass them with `ARGS="..."` when using make):
 
 - `--profile` shows the instruction mix and where the cycles go for every program (see Benchmarks).
 - `--mem-latency N` changes the memory read latency (default 2). Results must stay correct for any N.
+- `--slow-memory [N]` replaces the ideal memory with one that behaves like a separate chip (`HW/RTL/mem_slow.sv`): instructions
+  and data share it, and it serves one request at a time, each taking N cycles (default 10). Simulations take about ten times longer.
 
 A suite picks its reference (`reference:`), and `--ref spike` / `REF=spike` overrides it:
 
@@ -70,6 +72,7 @@ tests:
     name: vadd_O2            # needed when one program appears twice
     cflags: -O2
     suffix: _x               # added to every name, when a glob is used twice
+    fast_memory: true        # counts exact cycles, so leave it out with --slow-memory
   - name: small_test         # inline assembly
     asm: |
       li x1, 5
@@ -107,7 +110,7 @@ Every run prints instructions, cycles and CPI. For programs with marked regions 
 - **Instruction mix**: loads, stores, branches, jumps, and how many of the branches are taken. It depends
   on the program, not on the core.
 - **Where the cycles go**: working (one cycle per instruction), load and store stalls, waiting for a late result,
-  divisions, refetching. Also the average cycles lost per load and per taken branch or jump. v1.1 and later.
+  divisions, waiting for instructions. Also the average cycles lost per load and per taken branch or jump. v1.1 and later.
 
 `ARGS=--profile` shows the last two for every program, not only those with marked regions.
 

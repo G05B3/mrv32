@@ -73,7 +73,11 @@ module mrv_tb #(
     .illegal_instr(illegal_instr)
   );
 
+`ifdef SLOW_MEM  // one request at a time, RD_LATENCY cycles each, instructions and data together
+  slow_mem #(.MEM_BYTES(MEM_BYTES), .ADDR_WIDTH(ADDR_WIDTH), .LATENCY(RD_LATENCY)) mem (
+`else
   dual_port_byte_mem #(.MEM_BYTES(MEM_BYTES), .ADDR_WIDTH(ADDR_WIDTH), .RD_LATENCY(RD_LATENCY)) mem (
+`endif
     .clk(clk), .rst_n(rst_n),
     .a_valid(a_valid), .a_addr(a_addr), .a_wdata(a_wdata), .a_wstrb(a_wstrb),
     .a_rdata(a_rdata), .a_rvalid(a_rvalid),
