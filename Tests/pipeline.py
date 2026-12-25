@@ -15,15 +15,23 @@ STAGES = {"IF": ("F", "fetch", "#257de0", "#ffffff"), "ID": ("D", "decode", "#f4
           "EX": ("X", "execute", "#00b894", "#191919"), "MEM": ("M", "memory", "#f2a600", "#191919"),
           "WAIT": ("", "stages for load data", "#ee7fac", "#191919"), "WB": ("W", "write back", "#008a17", "#ffffff")}
 DARK = dict(zip(STAGES, ("#338ced", "#e76624", "#00a888", "#d28e05", "#e24d8b", "#0aac23")))
+MISS = "#d00000"                       # line under a stage that waits because of a cache miss
 LETTERS = {"IF": "F", "ID": "D", "EX": "X", "MEM": "M", "WB": "W"}
 
 
 class Instr:
     def __init__(self, pc):
         self.pc, self.stages, self.end, self.flushed = pc, [], None, False   # stages: (name, first cycle)
+        self.fetch_miss = self.load_miss = False
 
     def enter(self, stage, cycle):
         self.stages.append((stage, cycle))
+
+    def missed(self, stage):
+        """Did a cache miss make it wait in this stage? Loads wait for their data in the last stage before WB."""
+        if stage == "IF":
+            return self.fetch_miss
+        return self.load_miss and stage == max((s for s, _ in self.stages if re.fullmatch(r"M\d+", s)), default=None)
 
 
 def follow(path):
@@ -31,6 +39,7 @@ def follow(path):
     instrs, fetching = [], []
     where = None                       # stage name -> instruction or None
     region_start = None
+    accessing = None                   # the last instruction that sent a request to the data memory
     with open(path) as f:
         for line in f:
             if not line.endswith("\n"):
@@ -51,8 +60,15 @@ def follow(path):
                 if (where[name].pc if where[name] else None) != pc:
                     raise ValueError(f"cycle {cycle}: {name} has {pc}, expected {where[name] and hex(where[name].pc)}")
 
-            stall, load_stall, load_wait, redirect, refetch, deliver, trap = (c == "1" for c in moves.strip())
+            stall, load_stall, load_wait, redirect, refetch, deliver, trap, access, fetch_miss, load_miss = (c == "1" for c in moves.strip())
             now = dict(where)
+            # A cache looks up the last request that it accepted before this cycle
+            if fetch_miss:
+                instrs[-1].fetch_miss = True
+            if load_miss:
+                accessing.load_miss = True
+            if access:
+                accessing = now["MEM"]
             trapped = now["MEM"] if trap and redirect else None   # does not complete
             # From the last stage to the first
             if now["WB"]:
@@ -104,6 +120,9 @@ def write_konata(path, instrs, text):
         start = i.stages[0][1]
         events.append((start, n, f"I\t{n}\t{n}\t0"))
         events.append((start, n, f"L\t{n}\t0\t{i.pc:08x}: {text.get(i.pc, '?')}"))
+        misses = [name for name, m in (("fetch", i.fetch_miss), ("load", i.load_miss)) if m]
+        if misses:
+            events.append((start, n, f"L\t{n}\t1\tcache miss: {', '.join(misses)}"))
         events += [(cycle, n, f"S\t{n}\t0\t{stage}") for stage, cycle in i.stages]
         if i.end is not None:
             events.append((i.end, n, f"R\t{n}\t{retired}\t{int(i.flushed)}"))
@@ -134,10 +153,10 @@ def diagram(instrs, text, first, count):
         end = i.end or i.stages[-1][1] + 1
         cells = " " * (i.stages[0][1] - start)
         for (stage, a), b in zip(i.stages, [c for _, c in i.stages[1:]] + [end]):
-            cells += LETTERS.get(stage, stage[1:]) + "." * (b - a - 1)
+            cells += LETTERS.get(stage, stage[1:]) + ("!" if i.missed(stage) else ".") * (b - a - 1)
         out.append(f"{i.pc:08x}  {text.get(i.pc, '?'):<{width}}  {cells}{'x' if i.flushed else ''}".rstrip())
     out.append("F fetch, D decode, X execute, M memory, 1 2 waiting for load data, W write back; "
-               ". waits there, x thrown away")
+               ". waits there, ! waits there after a cache miss, x thrown away")
     return "\n".join(out)
 
 
@@ -152,7 +171,7 @@ def picture(path, instrs, text, first, count, title):
     height, top = 20, 84
     left = 90 + 7 * max(len(text.get(i.pc, "?")) for i in rows)
     right, bottom = left + cell * (last - start), top + height * len(rows)
-    width = max(right + 40, 780)
+    width = max(right + 40, 900)
     out = [f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{bottom + 16}" font-size="12" '
            'font-family="system-ui, sans-serif" fill="#191919">',
            f'<rect width="{width}" height="{bottom + 16}" fill="#ffffff"/>',
@@ -163,6 +182,8 @@ def picture(path, instrs, text, first, count, title):
                    f'<text x="{x + 17}" y="44" fill="#666666">{name}</text>')
         x += 32 + 6.6 * len(name)
     out.append(f'<text x="{x}" y="44" fill="#666666">pale = waits there, × = thrown away</text>')
+    out.append(f'<rect x="{x + 232}" y="43" width="12" height="3" fill="{MISS}"/>'
+               f'<text x="{x + 249}" y="44" fill="#666666">cache miss</text>')
     for c in range(0, last - start + 1, 5):
         at = left + cell * c
         out.append(f'<line x1="{at}" y1="{top - 4}" x2="{at}" y2="{bottom}" stroke="#e6e6e6"/>')
@@ -180,12 +201,14 @@ def picture(path, instrs, text, first, count, title):
             letter = letter or stage[1:]
             x = left + cell * (a - start)
             out.append(f'<g><title>{html.escape(text.get(i.pc, "?"))}\n{name}: cycle {a}'
-                       f'{f" to {b - 1}" if b - a > 1 else ""}{", then thrown away" if i.flushed and b == end else ""}</title>')
+                       f'{f" to {b - 1}" if b - a > 1 else ""}{", cache miss" if i.missed(stage) else ""}{", then thrown away" if i.flushed and b == end else ""}</title>')
             if b - a > 1:
                 out.append(f'<rect x="{x + cell - 1}" y="{y + 2}" width="{cell * (b - a - 1)}" height="{height - 4}" fill="{fill}" opacity="0.3"/>')
             out.append(f'<rect x="{x + 1}" y="{y + 2}" width="{cell - 2}" height="{height - 4}" rx="2" fill="{fill}"/>')
             if cell >= 10:
                 out.append(f'<text x="{x + cell / 2}" y="{y + 14}" font-size="11" text-anchor="middle" fill="{on_fill}">{letter}</text>')
+            if i.missed(stage):
+                out.append(f'<rect x="{x + 1}" y="{y + height - 4}" width="{cell * (b - a) - 2}" height="3" fill="{MISS}"/>')
             out.append('</g>')
         out.append('</g>')
         if i.flushed:
@@ -204,7 +227,7 @@ def write_page(path, instrs, text, first, title):
     rows = []
     for i in instrs:
         end = i.end or i.stages[-1][1] + 1
-        row = [i.pc, i.stages[0][1], int(i.flushed)]
+        row = [i.pc, i.stages[0][1], i.flushed + 2 * i.fetch_miss + 4 * i.load_miss]
         for (stage, a), b in zip(i.stages, [c for _, c in i.stages[1:]] + [end]):
             row += [names.index(stage), b - a]
         rows.append(row)

@@ -55,7 +55,9 @@ fetched ones. In `build/sim/<program>-<core>/` it also saves:
 - `pipeline.svg`: the part shown in the terminal, as a picture
 - `pipeline.kanata`: the whole run for the [Konata](https://github.com/shioyadan/Konata) viewer
 
-`ARGS=--slow-memory` works as usual. The converter (`Tests/pipeline.py`) checks every cycle against the core and stops if they disagree.
+With caches (`CORES=work+i2k+d2k ARGS=--slow-memory`), an instruction that waits because of its own cache miss has `!` instead of
+`.` in the text and a red line in the page and the picture. The page counts the misses and has a button to go to the next one.
+The instructions after it wait too, but are not marked. The converter (`Tests/pipeline.py`) checks every cycle against the core and stops if they disagree.
 
 Two options for performance work (pass them with `ARGS="..."` when using make):
 

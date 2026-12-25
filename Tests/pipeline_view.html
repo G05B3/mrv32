@@ -6,8 +6,8 @@
 <!-- Template for Tests/pipeline.py, which puts the data of one run where it says DATA.
      Only the visible rows and cycles are drawn, so the length of the run does not matter. -->
 <style>
-  :root { color-scheme: light dark; --bg: #ffffff; --ink: #191919; --soft: #666666; --line: #e6e6e6; --bar: #257de0; }
-  @media (prefers-color-scheme: dark) { :root { --bg: #191919; --ink: #efefef; --soft: #9c9c9c; --line: #333333; --bar: #338ced; } }
+  :root { color-scheme: light dark; --bg: #ffffff; --ink: #191919; --soft: #666666; --line: #e6e6e6; --bar: #257de0; --miss: #d00000; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #191919; --ink: #efefef; --soft: #9c9c9c; --line: #333333; --bar: #338ced; --miss: #ff5050; } }
   body { margin: 0; height: 100vh; display: flex; flex-direction: column; background: var(--bg); color: var(--ink);
          font: 13px system-ui, sans-serif; overflow: hidden; }
   header { padding: 10px 12px 6px; display: flex; flex-wrap: wrap; gap: 6px 18px; align-items: center; }
@@ -30,6 +30,7 @@
   <label>Cycle <input type="number" id="cycle" min="0"></label>
   <button id="out" aria-label="Zoom out">−</button><button id="in" aria-label="Zoom in">+</button>
   <button id="region">Timed part</button>
+  <button id="miss" title="Key: M">Next cache miss</button>
   <label><input type="checkbox" id="follow" checked> Follow the instructions</label>
   <span class="soft">Scroll or drag to move, Shift+scroll sideways, Ctrl+scroll to zoom, arrow and page keys</span>
 </header>
@@ -38,25 +39,30 @@
 <div id="tip"></div>
 <script>
 const DATA = /*DATA*/null;
-// rows: [pc, first cycle, thrown away, stage, cycles, stage, cycles, ...]
+// rows: [pc, first cycle, marks, stage, cycles, stage, cycles, ...]; marks: 1 thrown away, 2 fetch miss, 4 load miss
 const {title, stages, text, rows, first} = DATA;
 const $ = id => document.getElementById(id), css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
 const dark = matchMedia("(prefers-color-scheme: dark)");
 const LEFT = 300, TOP = 22;
 const ends = rows.map(r => { let c = r[1]; for (let k = 4; k < r.length; k += 2) c += r[k]; return c; });
 const lastCycle = ends.reduce((a, b) => Math.max(a, b), 0);
-const done = rows.filter(r => !r[2]).length;
+const done = rows.filter(r => !(r[2] & 1)).length;
+const misses = rows.flatMap((r, n) => r[2] & 6 ? [n] : []), count = bit => rows.filter(r => r[2] & bit).length;
+const dataStage = stages.length - 2;                      // the last one before write back, where loads wait
+const missed = (r, stage) => stage === 0 ? r[2] & 2 : stage === dataStage && r[2] & 4;
 let cell = 16, top0 = first, left0 = rows[first][1];   // first visible row and cycle, may be fractions
 const rowHeight = () => Math.max(3, Math.min(20, cell * 1.25));
 
 $("title").textContent = document.title = title;
 $("summary").textContent = `${rows.length.toLocaleString()} instructions fetched, ${done.toLocaleString()} completed, ` +
-  `${lastCycle.toLocaleString()} cycles`;
+  `${lastCycle.toLocaleString()} cycles` + (misses.length ? `, cache misses: ${count(2)} fetch, ${count(4)} load` : "");
 function legend() {
   $("legend").replaceChildren(...stages.map(s => {
     const k = document.createElement("span"), i = document.createElement("i");
     k.className = "key"; i.style.background = s[dark.matches ? 3 : 2]; k.append(i, s[1]); return k;
   }), Object.assign(document.createElement("span"), {className: "soft", textContent: "pale = waits there, × = thrown away"}));
+  const k = document.createElement("span"), i = document.createElement("i");
+  k.className = "key"; i.style.cssText = "background: var(--miss); height: 3px"; k.append(i, "cache miss"); $("legend").append(k);
 }
 
 function prepare(canvas) {
@@ -84,17 +90,18 @@ function draw() {
   for (let n = n0; n < n1; n++) {
     const r = rows[n], y = TOP + (n - top0) * rh, gap = rh > 8 ? 2 : 0;
     if (ends[n] < left0 || r[1] > left0 + cycles) continue;
-    let c = r[1]; const fade = r[2] ? .45 : 1;
+    let c = r[1]; const fade = r[2] & 1 ? .45 : 1;
     for (let k = 3; k < r.length; k += 2) {
       const s = stages[r[k]], len = r[k + 1];
       g.fillStyle = s[dark.matches ? 3 : 2];
       if (len > 1) { g.globalAlpha = .3 * fade; g.fillRect(x(c + 1), y + gap, (len - 1) * cell, rh - 2 * gap || 1); }
       g.globalAlpha = fade; g.fillRect(x(c) + (cell > 5 ? 1 : 0), y + gap, cell - (cell > 5 ? 2 : 0), rh - 2 * gap || 1);
       if (cell >= 11) { g.fillStyle = s[4]; g.font = "11px system-ui, sans-serif"; g.fillText(s[0], x(c + .5), y + rh / 2 + 4); }
+      if (missed(r, r[k])) { g.fillStyle = css("--miss"); g.fillRect(x(c), y + rh - (rh > 8 ? 4 : 2), len * cell, rh > 8 ? 3 : 2); }
       c += len;
     }
     g.globalAlpha = 1;
-    if (r[2] && cell >= 8) { g.fillStyle = soft; g.font = "12px system-ui"; g.fillText("×", x(c) + 7, y + rh / 2 + 4); }
+    if (r[2] & 1 && cell >= 8) { g.fillStyle = soft; g.font = "12px system-ui"; g.fillText("×", x(c) + 7, y + rh / 2 + 4); }
   }
   g.restore();
   g.save(); g.beginPath(); g.rect(0, TOP, LEFT - 6, h - TOP); g.clip(); g.textAlign = "left";
@@ -102,8 +109,8 @@ function draw() {
   g.font = `${rh >= 15 ? 12 : 10}px ui-monospace, monospace`;
   for (let n = Math.ceil(n0 / every) * every; n < n1; n += every) {
     const r = rows[n], y = TOP + (n - top0) * rh + rh / 2 + 4;
-    g.fillStyle = soft; g.globalAlpha = r[2] ? .6 : 1; g.fillText(String(n).padStart(6), 6, y);
-    g.fillStyle = r[2] ? soft : ink; g.fillText(r[0].toString(16).padStart(5, "0") + "  " + (text[r[0]] || "?"), 58, y);
+    g.fillStyle = soft; g.globalAlpha = r[2] & 1 ? .6 : 1; g.fillText(String(n).padStart(6), 6, y);
+    g.fillStyle = r[2] & 1 ? soft : ink; g.fillText(r[0].toString(16).padStart(5, "0") + "  " + (text[r[0]] || "?"), 58, y);
   }
   g.restore();
   $("row").value = Math.round(top0); $("cycle").value = Math.round(left0);
@@ -116,7 +123,7 @@ function overview() {
   const [g, w, h] = prepare($("overview")), bins = Math.max(1, Math.floor(w - 24)), per = (lastCycle + 1) / bins;
   if (!rate || rate.length !== bins) {
     rate = new Float32Array(bins);
-    rows.forEach((r, n) => { if (!r[2]) rate[clamp(Math.floor((ends[n] - 1) / per), 0, bins - 1)] += 1 / per; });
+    rows.forEach((r, n) => { if (!(r[2] & 1)) rate[clamp(Math.floor((ends[n] - 1) / per), 0, bins - 1)] += 1 / per; });
   }
   g.fillStyle = css("--soft"); g.font = "11px system-ui, sans-serif";
   g.fillText("Instructions completed per cycle (top = 1). Click to go there", 12, 10);
@@ -168,10 +175,10 @@ main.addEventListener("pointermove", e => {
     let c = r[1];
     for (let k = 3; k < r.length; k += 2) {
       const here = e.offsetX > LEFT && at >= c && at < c + r[k + 1];
-      shown += `\n${here ? "▸" : "  "} ${stages[r[k]][1]}: cycle ${c}${r[k + 1] > 1 ? ` to ${c + r[k + 1] - 1} (${r[k + 1]} cycles)` : ""}`;
+      shown += `\n${here ? "▸" : "  "} ${stages[r[k]][1]}: cycle ${c}${r[k + 1] > 1 ? ` to ${c + r[k + 1] - 1} (${r[k + 1]} cycles)` : ""}${missed(r, r[k]) ? ", cache miss" : ""}`;
       c += r[k + 1];
     }
-    if (r[2]) shown += "\n   thrown away";
+    if (r[2] & 1) shown += "\n   thrown away";
   }
   tip.textContent = shown; tip.style.display = shown ? "block" : "none";
   const b = tip.getBoundingClientRect();
@@ -180,7 +187,7 @@ main.addEventListener("pointermove", e => {
 main.addEventListener("pointerleave", () => $("tip").style.display = "none");
 main.addEventListener("keydown", e => {
   const page = Math.floor((height - TOP) / rowHeight()) - 2, side = (width - LEFT) / cell / 4;
-  const move = {ArrowDown: () => goRow(top0 + 1), ArrowUp: () => goRow(top0 - 1), PageDown: () => goRow(top0 + page), PageUp: () => goRow(top0 - page),
+  const move = {m: () => misses.length && nextMiss(), ArrowDown: () => goRow(top0 + 1), ArrowUp: () => goRow(top0 - 1), PageDown: () => goRow(top0 + page), PageUp: () => goRow(top0 - page),
     Home: () => goRow(0), End: () => goRow(rows.length - page), "+": () => zoom(1.25), "=": () => zoom(1.25), "-": () => zoom(.8),
     ArrowLeft: () => { left0 = Math.max(0, left0 - side); redraw(); }, ArrowRight: () => { left0 = Math.min(lastCycle, left0 + side); redraw(); }}[e.key];
   if (move) { e.preventDefault(); move(); }
@@ -190,6 +197,11 @@ $("row").addEventListener("change", e => { goRow(+e.target.value); left0 = rows[
 $("cycle").addEventListener("change", e => goCycle(+e.target.value));
 $("in").onclick = () => zoom(1.25); $("out").onclick = () => zoom(.8);
 $("region").onclick = () => { goRow(first); left0 = rows[first][1]; };
+function nextMiss() {
+  const n = misses.find(n => n > Math.round(top0)) ?? misses[0];
+  goRow(n); left0 = rows[n][1];
+}
+$("miss").onclick = nextMiss; $("miss").disabled = !misses.length;
 addEventListener("resize", redraw);
 dark.addEventListener("change", () => { legend(); redraw(); });
 legend(); draw(); main.focus();
