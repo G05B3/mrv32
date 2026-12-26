@@ -1,5 +1,5 @@
 //==============================================================================
-// Module: mrv32_fetch v1.6
+// Module: mrv32_fetch v1.91
 //------------------------------------------------------------------------------
 // Description:
 //   Instruction fetch unit for MRV32.
@@ -19,7 +19,7 @@
 //     counted in `drop` and thrown away when they arrive.
 //   - The PC of the next delivered instruction (`pc_head`) follows the predictions.
 //   - An instruction (or prediction) that arrives for the slot being delivered goes
-//     straight to the pipeline.
+//     straight to the pipeline. It is only stored if the pipeline does not take it.
 //
 // Memory assumptions:
 //   - A request counts only while a_ready is high. It may change until then.
@@ -33,7 +33,8 @@ import mrv32_pkg::*;
 
 module mrv32_fetch #(
     parameter integer DEPTH = 4,  // power of two
-    parameter integer BTB_ENTRIES = 16
+    parameter integer BTB_ENTRIES = 16,
+    parameter bit     BTB_LATCHES = 1'b1
 ) (
     input  logic                  clk,
     input  logic                  rst_n,
@@ -56,9 +57,10 @@ module mrv32_fetch #(
     input  logic                  update_taken,
     input  logic [31:0]           update_target,
     input  pred_t                 update_pred,
+    input  logic                  update_known,
 
     output logic [31:0]           instr,
-    output logic [31:0]           pc,
+    output logic [31:0]           pc,          // of the next instruction, even if it is not here yet
     output pred_t                 pred,
     output logic                  instr_valid,
     output logic                  idle         // buffer full and no answer on its way: the clock may stop
@@ -67,6 +69,7 @@ module mrv32_fetch #(
 
     logic [31:0]   buffer [0:DEPTH-1];
     pred_t         preds  [0:DEPTH-1];
+    logic [ADDR_WIDTH-1:2] targets [0:DEPTH-1]; // of those predicted taken
     logic [PW-1:0] req_ptr, last_ptr, wr_ptr, rd_ptr; // next request, previous request, next response, next delivery
     logic [PW:0]   used, filled;         // slots taken; slots that have their instruction
     logic [PW+1:0] inflight, drop;       // requests without a response; how many of those are stale
@@ -76,12 +79,13 @@ module mrv32_fetch #(
     logic [31:0]   pc_last, pc_next;     // last request; the one after it, if not predicted taken
     logic [31:0]   next_addr;
     pred_t         btb_pred;
+    logic [ADDR_WIDTH-1:2] btb_target;
 
-    mrv32_btb #(.ENTRIES(BTB_ENTRIES)) btb(.clk(clk), .rst_n(rst_n), .pc(pc_last), .pred(btb_pred),
+    mrv32_btb #(.ENTRIES(BTB_ENTRIES), .LATCHES(BTB_LATCHES)) btb(.clk(clk), .rst_n(rst_n), .pc(pc_last), .pred(btb_pred), .target(btb_target),
         .update(update), .update_pc(update_pc), .update_taken(update_taken), .update_target(update_target),
-        .update_pred(update_pred));
+        .update_pred(update_pred), .update_known(update_known));
 
-    assign next_addr = (looking_up && btb_pred.taken) ? {pc_last[31:ADDR_WIDTH], btb_pred.target, 2'b00} : pc_next;
+    assign next_addr = (looking_up && btb_pred.taken) ? {pc_last[31:ADDR_WIDTH], btb_target, 2'b00} : pc_next;
 
     // ---------------- Request ----------------
     logic [31:0] req_addr;
@@ -104,8 +108,12 @@ module mrv32_fetch #(
     assign instr       = !instr_valid ? 32'h00000013 : (filled != 0) ? buffer[rd_ptr] : a_rdata;
     assign pc          = pc_head;
 
-    pred_t slot_pred;
-    assign slot_pred = (looking_up && (rd_ptr == last_ptr)) ? btb_pred : preds[rd_ptr];
+    logic                  slot_new;      // the prediction for the next delivery is only being made now
+    pred_t                 slot_pred;
+    logic [ADDR_WIDTH-1:2] slot_target;
+    assign slot_new    = looking_up && (rd_ptr == last_ptr);
+    assign slot_pred   = slot_new ? btb_pred   : preds[rd_ptr];
+    assign slot_target = slot_new ? btb_target : targets[rd_ptr];
     assign pred      = instr_valid ? slot_pred : '0;
 
     always_ff @(posedge clk or negedge rst_n) begin
@@ -147,7 +155,7 @@ module mrv32_fetch #(
                 if (response)                wr_ptr  <= wr_ptr + 1'b1;
                 if (deliver) begin
                     rd_ptr  <= rd_ptr + 1'b1;
-                    pc_head <= slot_pred.taken ? {pc_head[31:ADDR_WIDTH], slot_pred.target, 2'b00} : pc_head + 32'd4;
+                    pc_head <= slot_pred.taken ? {pc_head[31:ADDR_WIDTH], slot_target, 2'b00} : pc_head + 32'd4;
                 end
                 used   <= used   + (accepted ? 1'b1 : 1'b0) - (deliver ? 1'b1 : 1'b0);
                 filled <= filled + (response ? 1'b1 : 1'b0) - (deliver ? 1'b1 : 1'b0);
@@ -156,7 +164,10 @@ module mrv32_fetch #(
     end
 
     always_ff @(posedge clk) begin
-        if (response)   buffer[wr_ptr]  <= a_rdata;
-        if (looking_up) preds[last_ptr] <= btb_pred;
+        if (response && !(deliver && (filled == 0))) buffer[wr_ptr] <= a_rdata;
+        if (looking_up && !(deliver && slot_new)) begin
+            preds[last_ptr] <= btb_pred;
+            if (btb_pred.taken) targets[last_ptr] <= btb_target;
+        end
     end
 endmodule

@@ -62,6 +62,8 @@ module mrv32_hzdu #(
                 {from_mem, from_mw, from_wb, not_ready} = {1'b0, !mem_load, 1'b0, mem_load};
             if (ex_wen && ex_rd == rs)
                 {from_mem, from_mw, from_wb, not_ready} = {!ex_late, 1'b0, 1'b0, ex_late};
+            // Then EX can simply OR all sources
+            if (from_mem || from_mw || from_wb) value = 32'd0;
         end
     end
 endmodule

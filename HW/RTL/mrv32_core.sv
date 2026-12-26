@@ -1,5 +1,5 @@
 //==============================================================================
-// Module: mrv32_core v1.9
+// Module: mrv32_core v1.91
 //------------------------------------------------------------------------------
 // Description:
 //   In-order pipelined RV32I core. Zicsr with machine-mode traps, and M, are options.
@@ -22,6 +22,8 @@
 //     cycle (see mrv32_muldiv)
 //   - wfi waits in MEM for `wake` and stops the clock of the core meanwhile
 //   - CSRs are read and written in MEM (see mrv32_csr)
+//   - Control signals of a flushed instruction become 0. Its data (PC, operands, ...) just stays:
+//     data registers are only clocked for instructions that will use them, to save energy
 //
 // Configuration:
 //   - ZICSR = 1 adds CSRs, counters, and exceptions that jump to a handler
@@ -38,7 +40,7 @@
 //     instead of refetching, and is not predicted
 //   - FETCH_DEPTH: instructions the fetch unit can buffer, a power of two. 4 is enough for
 //     memory latencies up to 3 cycles
-//   - RF_LATCHES = 1 (default) makes the register file of latches, which are smaller than
+//   - RF_LATCHES = 1 (default) makes the register file and the BTB of latches, which are smaller than
 //     flip-flops. 0 is for FPGAs, which have no use for that
 //
 // Author: Martim Bento
@@ -92,7 +94,7 @@ module mrv32_core #(
 logic clk_run;          // the clock of the whole core: stops while it sleeps (see "Sleep")
 
 logic [31:0] instr_if, instr;
-logic [31:0] pc_if, pc_id, pc_ex, pc_mem, pc_wb, pc_next;
+logic [31:0] pc_if, pc_id, pc_ex, pc_mem, pc_wb;
 logic instr_valid_fetch, iv_if_id, instr_valid_decode;
 logic instr_accept;
 
@@ -121,24 +123,31 @@ logic true_instr_valid; // the instruction in MEM completes this cycle without t
 // Prediction made for the instruction in each stage
 pred_t pred_if, pred_id, pred_id_next, pred_ex, pred_mem;
 logic btb_update, take_branch;
-logic [31:0] jal_target;
+logic target_ok_mem;    // fetch went on where the branch or jump in MEM goes if taken
+logic [31:0] target_mem, pc_kept_mem;
 
 /** Fetch **/
 logic fetch_idle;
-mrv32_fetch #(.DEPTH(FETCH_DEPTH), .BTB_ENTRIES(BTB_ENTRIES)) fetch(.clk(clk_run), .rst_n(rst_n), .a_rvalid(a_rvalid), .a_valid(a_valid), .a_ready(a_ready), .a_addr(a_addr),
+mrv32_fetch #(.DEPTH(FETCH_DEPTH), .BTB_ENTRIES(BTB_ENTRIES), .BTB_LATCHES(RF_LATCHES)) fetch(.clk(clk_run), .rst_n(rst_n), .a_rvalid(a_rvalid), .a_valid(a_valid), .a_ready(a_ready), .a_addr(a_addr),
                 .a_wdata(a_wdata), .a_wstrb(a_wstrb), .a_rdata(a_rdata), .instr(instr_if), .pc(pc_if),
                 .instr_valid(instr_valid_fetch), .flush(redirect | predict), .flush_target(redirect ? redirect_target : predict_target), .stall(stall | load_stall),
-                .pred(pred_if), .update(btb_update), .update_pc(pc_mem), .update_taken(take_branch), .update_target(jal_target), .update_pred(pred_mem),
+                .pred(pred_if), .update(btb_update), .update_pc(pc_kept_mem), .update_taken(take_branch), .update_target(target_mem), .update_pred(pred_mem),
+                .update_known(pred_mem.hit & pred_mem.taken & target_ok_mem),
                 .idle(fetch_idle));
 
-logic [64:0] reg_if_id;
+// Stage Register between IF and ID. It holds during a load_stall, to decode the instruction again
 always_ff @(posedge clk_run) begin
     if (!rst_n || redirect)
-        reg_if_id <= 0;
-    else if (load_stall)
-        reg_if_id <= reg_if_id; // hold: keep the hazardous instruction for redecode
-    else if (!stall)
-        reg_if_id <= {instr_if, pc_if, instr_valid_fetch};
+        {instr, iv_if_id} <= '0;
+    else if (!stall && !load_stall)
+        {instr, iv_if_id} <= {instr_if, instr_valid_fetch};
+end
+
+always_ff @(posedge clk_run) begin
+    if (!rst_n)
+        pc_id <= 32'd0;
+    else if (!stall && !load_stall)
+        pc_id <= pc_if;
 end
 
 always_ff @(posedge clk_run) begin
@@ -147,11 +156,6 @@ always_ff @(posedge clk_run) begin
     else if (!stall && !load_stall)
         pred_id <= pred_if;
 end
-
-assign instr = reg_if_id[64:33];
-assign pc_id = reg_if_id[32:1];
-assign iv_if_id = reg_if_id[0];
-
 
 logic [4:0] rs1_addr;
 logic [4:0] rs2_addr;
@@ -192,33 +196,56 @@ assign predict        = predict_taken & !stall & !load_stall; // once, as it mov
 
 always_comb begin
     pred_id_next = pred_id;
-    if (predict_taken) begin
-        pred_id_next.taken  = 1'b1;
-        pred_id_next.target = predict_target[ADDR_WIDTH-1:2];
-    end
+    if (predict_taken) pred_id_next.taken = 1'b1;
 end
 
+// Which data the instruction needs later
+logic is_jump, uses_imm, uses_pc, uses_instr;
+assign is_jump    = (br_sel == BR_ALWAYS);
+assign uses_imm   = alusrc | is_lui | is_auipc | (br_sel != BR_NONE);
+assign uses_pc    = is_auipc | (br_sel != BR_NONE) | pred_id.hit |            // to compute or correct an address, or ...
+                    mem_valid | (sys_op != SYS_NONE) | unsupported;           // ... because it may trap
+assign uses_instr = (sys_op != SYS_NONE) | (md_op != MD_NONE) | unsupported;  // CSR address, funct3, trap value
+
 logic load_unsigned_ex, is_jalr_ex;
-logic [4:0] rs1_addr_ex, rs2_addr_ex, rd_addr_ex, rd_addr_mem;
+logic [4:0] rs1_addr_ex, rd_addr_ex, rd_addr_mem;
 logic reg_wen_mem, mem_ren_mem;
 logic [3:0] aluop_ex;
 logic [3:0] mem_wstrb_ex;
-logic alusrc_ex, mem_ren_ex, mem_wen_ex, reg_wen_ex, is_lui_ex, is_auipc_ex, mem_valid_ex, instr_valid_ex;
-logic [31:0] imm_ex;
+logic op1_pc_ex, op2_imm_ex; // operands of the ALU that are not registers
+logic mem_ren_ex, mem_wen_ex, reg_wen_ex, is_lui_ex, mem_valid_ex, instr_valid_ex;
+logic uses_pc_ex, uses_instr_ex;
 logic illegal_ex;
-logic [136:0] reg_id_ex;
 // Stage Register between ID and EX
 always_ff @(posedge clk_run) begin
-    if (!rst_n || redirect)
-        reg_id_ex <= 0;
-    else if (stall)
-        reg_id_ex <= reg_id_ex; // hold the value
-    else if (load_stall)
-        reg_id_ex <= 0;
-    else
-        reg_id_ex <= {instr, sys_op, csr_imm, csr_wen, unsupported & iv_if_id, br_sel, is_jalr, is_auipc, pc_id, instr_valid_decode,
-        load_unsigned, rs1_addr, rs2_addr, rd_addr, aluop, alusrc, mem_ren, mem_wen, mem_wstrb, reg_wen, is_lui, imm,
-        mem_valid};
+    if (!rst_n || redirect || (load_stall && !stall))
+        {sys_op_ex, csr_imm_ex, csr_wen_ex, illegal_ex, br_sel_ex, is_jalr_ex, instr_valid_ex, load_unsigned_ex,
+         rs1_addr_ex, rd_addr_ex, aluop_ex, op1_pc_ex, op2_imm_ex, mem_ren_ex, mem_wen_ex, mem_wstrb_ex, reg_wen_ex,
+         is_lui_ex, mem_valid_ex, uses_pc_ex, uses_instr_ex} <= '0;
+    else if (!stall)
+        {sys_op_ex, csr_imm_ex, csr_wen_ex, illegal_ex, br_sel_ex, is_jalr_ex, instr_valid_ex, load_unsigned_ex,
+         rs1_addr_ex, rd_addr_ex, aluop_ex, op1_pc_ex, op2_imm_ex, mem_ren_ex, mem_wen_ex, mem_wstrb_ex, reg_wen_ex,
+         is_lui_ex, mem_valid_ex, uses_pc_ex, uses_instr_ex} <=
+        {sys_op, csr_imm, csr_wen, unsupported & iv_if_id, br_sel, is_jalr, instr_valid_decode, load_unsigned,
+         rs1_addr, rd_addr, aluop, is_auipc | is_jump, (alusrc | is_lui | is_auipc) & !is_jump, mem_ren, mem_wen, mem_wstrb, reg_wen,
+         is_lui, mem_valid, uses_pc, uses_instr};
+end
+
+// Its data. pc_kept_* is the PC for instructions that need it. pc_ex and the ones after it always have
+// it, but only for the testbench: synthesis leaves them out.
+logic [31:0] imm_ex, pc_kept_ex;
+always_ff @(posedge clk_run) begin
+    if (!rst_n) begin
+        imm_ex     <= 32'd0;
+        pc_kept_ex <= 32'd0;
+        instr_ex   <= 32'd0;
+        pc_ex      <= 32'd0;
+    end else if (!stall) begin
+        if (uses_imm)   imm_ex     <= imm;
+        if (uses_pc)    pc_kept_ex <= pc_id;
+        if (uses_instr) instr_ex   <= instr;
+        pc_ex <= pc_id;
+    end
 end
 
 always_ff @(posedge clk_run) begin
@@ -234,30 +261,6 @@ always_ff @(posedge clk_run) begin
     else if (!stall)
         md_op_ex <= load_stall ? MD_NONE : md_op;
 end
-
-assign instr_ex = reg_id_ex[136:105];
-assign sys_op_ex = reg_id_ex[104:102];
-assign csr_imm_ex = reg_id_ex[101];
-assign csr_wen_ex = reg_id_ex[100];
-assign illegal_ex = reg_id_ex[99];
-assign br_sel_ex = reg_id_ex[98:97];
-assign is_jalr_ex = reg_id_ex[96];
-assign is_auipc_ex = reg_id_ex[95];
-assign pc_ex = reg_id_ex[94:63];
-assign instr_valid_ex = reg_id_ex[62];
-assign load_unsigned_ex = reg_id_ex[61];
-assign rs1_addr_ex  = reg_id_ex[60:56];
-assign rs2_addr_ex  = reg_id_ex[55:51];
-assign rd_addr_ex   = reg_id_ex[50:46];
-assign aluop_ex     = reg_id_ex[45:42];
-assign alusrc_ex    = reg_id_ex[41];
-assign mem_ren_ex   = reg_id_ex[40];
-assign mem_wen_ex   = reg_id_ex[39];
-assign mem_wstrb_ex = reg_id_ex[38:35];
-assign reg_wen_ex   = reg_id_ex[34];
-assign is_lui_ex    = reg_id_ex[33];
-assign imm_ex       = reg_id_ex[32:1];
-assign mem_valid_ex = reg_id_ex[0];
 
 
 /** Register read and hazard detection (ID) **/
@@ -309,7 +312,7 @@ mrv32_hzdu #(.LOAD_STAGES(LOAD_STAGES)) hz_rs2(.rs(rs2_addr), .used(rs2_used),
 assign load_stall = rs1_not_ready | rs2_not_ready;
 
 // Operands of the instruction in EX
-logic [31:0] rs1_val_ex, rs2_val_ex, load_data_wb;
+logic [31:0] rs1_val_ex, rs2_val_ex, result_wb;
 logic rs1_in_mem_ex, rs2_in_mem_ex, rs1_in_mw_ex, rs2_in_mw_ex, rs1_in_wb_ex, rs2_in_wb_ex;
 always_ff @(posedge clk_run) begin
     if (!rst_n) begin
@@ -319,8 +322,8 @@ always_ff @(posedge clk_run) begin
     end else if (stall) begin
         // EX and MEM stay, but WB always moves on, and so do the stages before it unless a load
         // waits there: keep the value of a producer that leaves
-        if (rs1_in_wb_ex) rs1_val_ex <= load_data_wb;
-        if (rs2_in_wb_ex) rs2_val_ex <= load_data_wb;
+        if (rs1_in_wb_ex) rs1_val_ex <= result_wb;
+        if (rs2_in_wb_ex) rs2_val_ex <= result_wb;
         rs1_in_wb_ex <= 1'b0;
         rs2_in_wb_ex <= 1'b0;
         if (!load_wait) begin
@@ -332,8 +335,8 @@ always_ff @(posedge clk_run) begin
     end else begin
         {rs1_in_mem_ex, rs1_in_mw_ex, rs1_in_wb_ex} <= {rs1_from_mem, rs1_from_mw, rs1_from_wb};
         {rs2_in_mem_ex, rs2_in_mw_ex, rs2_in_wb_ex} <= {rs2_from_mem, rs2_from_mw, rs2_from_wb};
-        rs1_val_ex <= rs1_val;
-        rs2_val_ex <= rs2_val;
+        if (rs1_used) rs1_val_ex <= rs1_val;
+        if (rs2_used) rs2_val_ex <= rs2_val;
     end
 end
 
@@ -341,23 +344,36 @@ logic [31:0] op2, op1, alu_result, rs1_fwd, rs2_fwd;
 
 // RS1 may be forwarded from a later stage
 assign op1 = is_lui_ex  ? 32'd0   :
-             is_auipc_ex ? pc_ex  :
+             op1_pc_ex   ? pc_kept_ex :
              csr_imm_ex  ? {27'd0, rs1_addr_ex} :
                            rs1_fwd;
 
-// RS2 may be forwarded from a later stage
-assign op2 = (is_lui_ex | is_auipc_ex) ? imm_ex :
-             alusrc_ex                 ? imm_ex  :
+// RS2 may be forwarded from a later stage. Jumps compute their return address, PC + 4
+assign op2 = op2_imm_ex                ? imm_ex :
+             (br_sel_ex == BR_ALWAYS)  ? 32'd4  :
                                          rs2_fwd;
 
 /** ALU (EX) **/
 mrv32_alu mrv_alu(.op1(op1), .op2(op2), .aluop(aluop_ex), .result(alu_result));
 
-/** Branch target and return address (EX) **/
-// Added here so that MEM and WB can use them right away
-logic [31:0] target_ex, target_mem, link_ex, link_mem;
-assign target_ex = pc_ex + imm_ex;
-assign link_ex   = pc_ex + 32'd4;
+/** Branch target (EX) **/
+// Added here so that MEM can use it right away
+logic [31:0] target_base, target_ex;
+assign target_base = is_jalr_ex ? rs1_fwd : pc_kept_ex;
+assign target_ex   = target_base + imm_ex;
+
+// Did fetch go on at that address? The PC of the next instruction tells: it is in ID, or still being fetched.
+// The sum is compared without waiting for its carries: at each position, base ^ imm ^ next is the carry that
+// must come in if the sum is right, and the position below tells which one goes out in that case.
+logic [31:0] next_pc;
+logic [31:2] carry_needed, carry_out;
+logic [2:0]  low_sum;
+logic        target_ok_ex;
+assign next_pc      = iv_if_id ? pc_id : pc_if;
+assign low_sum      = target_base[1:0] + imm_ex[1:0];
+assign carry_needed = target_base[31:2] ^ imm_ex[31:2] ^ next_pc[31:2];
+assign carry_out    = (target_base[31:2] & imm_ex[31:2]) | ((target_base[31:2] | imm_ex[31:2]) & ~next_pc[31:2]);
+assign target_ok_ex = (carry_needed == {carry_out[30:2], low_sum[2]});
 
 
 /** Conditional skip (EX, MEM) **/
@@ -385,17 +401,46 @@ endgenerate
 logic mem_wen_mem, mem_valid_mem, instr_valid_mem;
 logic [3:0] mem_wstrb_mem;
 logic [31:0] alu_result_mem, rs2_mem;
-logic load_unsigned_mem, is_jalr_mem;
+logic load_unsigned_mem;
 logic illegal_mem;
-logic [214:0] reg_ex_mem;
+logic equal_mem, br_less_mem; // for branches: rs1 == rs2; the comparison is "less than" instead (in alu_result)
 // Stage Register between EX and MEM
 always_ff @(posedge clk_run) begin
     if (!rst_n || redirect || drop)
-        reg_ex_mem <= 0;
+        {sys_op_mem, csr_wen_mem, illegal_mem, br_sel_mem, instr_valid_mem, load_unsigned_mem, rd_addr_mem,
+         mem_ren_mem, mem_wen_mem, mem_wstrb_mem, reg_wen_mem, mem_valid_mem} <= '0;
     else if (!stall)
-        reg_ex_mem <= {link_ex, instr_ex, sys_op_ex, csr_wen_ex, illegal_ex, br_sel_ex, is_jalr_ex, rs2_fwd, pc_ex, target_ex, instr_valid_ex,
-        load_unsigned_ex, rd_addr_ex, mem_ren_ex, mem_wen_ex, mem_wstrb_ex, reg_wen_ex, mem_valid_ex,
-        alu_result};
+        {sys_op_mem, csr_wen_mem, illegal_mem, br_sel_mem, instr_valid_mem, load_unsigned_mem, rd_addr_mem,
+         mem_ren_mem, mem_wen_mem, mem_wstrb_mem, reg_wen_mem, mem_valid_mem} <=
+        {sys_op_ex, csr_wen_ex, illegal_ex, br_sel_ex, instr_valid_ex, load_unsigned_ex, rd_addr_ex,
+         mem_ren_ex, mem_wen_ex, mem_wstrb_ex, reg_wen_ex, mem_valid_ex};
+end
+
+// Its data
+always_ff @(posedge clk_run) begin
+    if (!rst_n) begin
+        alu_result_mem <= 32'd0;
+        rs2_mem        <= 32'd0;
+        target_mem     <= 32'd0;
+        target_ok_mem  <= 1'b0;
+        equal_mem      <= 1'b0;
+        br_less_mem    <= 1'b0;
+        pc_kept_mem    <= 32'd0;
+        instr_mem      <= 32'd0;
+        pc_mem         <= 32'd0;
+    end else if (!stall) begin
+        if (instr_valid_ex)                        alu_result_mem <= alu_result;
+        if (mem_wen_ex | (md_op_ex != MD_NONE))    rs2_mem        <= rs2_fwd;
+        if (br_sel_ex != BR_NONE) begin
+            target_mem    <= {target_ex[31:1], 1'b0};
+            target_ok_mem <= target_ok_ex;
+            equal_mem     <= (rs1_fwd == rs2_fwd); // sooner known than whether the result of the ALU is 0
+            br_less_mem   <= (aluop_ex != ALU_SUB);
+        end
+        if (uses_pc_ex)                            pc_kept_mem    <= pc_kept_ex;
+        if (uses_instr_ex)                         instr_mem      <= instr_ex;
+        pc_mem <= pc_ex;
+    end
 end
 
 always_ff @(posedge clk_run) begin
@@ -412,34 +457,10 @@ always_ff @(posedge clk_run) begin
         md_op_mem <= md_op_ex;
 end
 
-assign link_mem = reg_ex_mem[214:183];
-assign instr_mem = reg_ex_mem[182:151];
-assign sys_op_mem = reg_ex_mem[150:148];
-assign csr_wen_mem = reg_ex_mem[147];
-assign illegal_mem = reg_ex_mem[146];
-assign br_sel_mem = reg_ex_mem[145:144];
-assign is_jalr_mem = reg_ex_mem[143];
-assign rs2_mem = reg_ex_mem[142:111];
-assign pc_mem = reg_ex_mem[110:79];
-assign target_mem = reg_ex_mem[78:47];
-assign instr_valid_mem = reg_ex_mem[46];
-assign load_unsigned_mem = reg_ex_mem[45];
-assign rd_addr_mem = reg_ex_mem[44:40];
-assign mem_ren_mem = reg_ex_mem[39];
-assign mem_wen_mem = reg_ex_mem[38];
-assign mem_wstrb_mem = reg_ex_mem[37:34];
-assign reg_wen_mem = reg_ex_mem[33];
-assign mem_valid_mem = reg_ex_mem[32];
-assign alu_result_mem = reg_ex_mem[31:0];
-
-
 logic bru_taken;
-mrv32_bru mrv_bru(.br_sel(br_sel_mem), .alu_result(alu_result_mem), .take_branch(bru_taken));
+mrv32_bru mrv_bru(.br_sel(br_sel_mem), .zero(br_less_mem ? !alu_result_mem[0] : equal_mem), .take_branch(bru_taken));
 assign take_branch = bru_taken & instr_valid_mem;
 
-
-// Jump target, wired from MEM back to Fetch
-assign jal_target = is_jalr_mem ? (alu_result_mem & ~32'd1) : target_mem;
 
 /** Exceptions (MEM) **/
 logic        mem_misaligned, csr_illegal, trap, mret_mem;
@@ -457,14 +478,14 @@ always_comb begin
     end else if (instr_valid_mem & mem_misaligned) begin
         trap_cause = mem_wen_mem ? CAUSE_STORE_MISALIGNED : CAUSE_LOAD_MISALIGNED;
         trap_val   = alu_result_mem;
-    end else if (take_branch & jal_target[1]) begin
+    end else if (take_branch & target_mem[1]) begin
         trap_cause = CAUSE_FETCH_MISALIGNED;
-        trap_val   = jal_target;
+        trap_val   = target_mem;
     end else if (instr_valid_mem & (sys_op_mem == SYS_ECALL)) begin
         trap_cause = CAUSE_ECALL_M;
     end else if (instr_valid_mem & (sys_op_mem == SYS_EBREAK)) begin
         trap_cause = CAUSE_BREAKPOINT;
-        trap_val   = pc_mem;
+        trap_val   = pc_kept_mem;
     end else begin
         trap       = 1'b0;
     end
@@ -475,7 +496,7 @@ assign mret_mem = instr_valid_mem & (sys_op_mem == SYS_MRET);
 // The BTB can hit on any instruction, even one that is not a branch.
 logic mispredict;
 assign mispredict = (take_branch != pred_mem.taken) |
-                    (take_branch & (jal_target[31:2] != {pc_mem[31:ADDR_WIDTH], pred_mem.target}));
+                    (take_branch & !target_ok_mem);
 assign btb_update = true_instr_valid & ((br_sel_mem != BR_NONE) | pred_mem.hit) &
                     !(skip_mem & (skip_possible | !instr_valid_ex)); // a branch that can skip stays out of the BTB
 
@@ -484,8 +505,8 @@ assign drop            = !stall & skip_possible & take_branch;
 assign redirect        = !stall & (trap | mret_mem | (mispredict & !skip_possible));
 assign redirect_target = trap        ? trap_vector :
                          mret_mem    ? mepc        :
-                         take_branch ? jal_target  :
-                                       link_mem; // predicted taken, but was not
+                         take_branch ? target_mem  :
+                                       pc_kept_mem + 32'd4; // predicted taken, but was not
 
 /** CSR file (MEM) **/
 logic [2:0] csr_sys_op;
@@ -495,13 +516,13 @@ generate
 if (ZICSR) begin : gen_csr
     mrv32_csr #(.RV32M(RV32M)) csr(.clk(clk_run), .rst_n(rst_n), .sys_op(csr_sys_op), .csr_wen(csr_wen_mem),
                   .csr_addr(instr_mem[31:20]), .csr_operand(alu_result_mem), .csr_rdata(csr_rdata), .csr_illegal(csr_illegal),
-                  .trap(trap), .trap_cause(trap_cause), .trap_val(trap_val), .trap_pc(pc_mem), .mret(mret_mem),
+                  .trap(trap), .trap_cause(trap_cause), .trap_val(trap_val), .trap_pc(pc_kept_mem), .mret(mret_mem),
                   .trap_vector(trap_vector), .mepc(mepc), .advance(!stall), .retire(true_instr_valid));
 end else begin : gen_no_csr
     assign csr_rdata   = 32'd0;
     assign csr_illegal = 1'b0;
     assign mepc        = 32'd0;
-    assign trap_vector = pc_mem; // fetch the faulting instruction again: it traps forever
+    assign trap_vector = pc_kept_mem; // fetch the faulting instruction again: it traps forever
 end
 endgenerate
 
@@ -529,8 +550,7 @@ endgenerate
 
 // What a non-load instruction writes to rd. For a load: its address
 logic [31:0] result_mem;
-assign result_mem = (br_sel_mem == BR_ALWAYS) ? link_mem   : // return address
-                    (sys_op_mem != SYS_NONE)  ? csr_rdata  : // old CSR value
+assign result_mem = (sys_op_mem != SYS_NONE)  ? csr_rdata  : // old CSR value
                     (FAST_MUL & (md_op_mem == MD_MUL)) ? mul_result :
                     (md_op_mem != MD_NONE)    ? div_result :
                                                 alu_result_mem;
@@ -565,8 +585,7 @@ assign div_wait  = div_request & !div_done;
 assign stall     = load_wait | port_wait | div_wait | wfi_wait;
 
 logic [4:0] rd_addr_wb;
-logic instr_valid_wb, reg_wen_wb, mem_ren_wb;
-logic [31:0] alu_result_wb;
+logic instr_valid_wb, reg_wen_wb;
 logic illegal_wb;
 
 assign true_instr_valid = instr_valid_mem & !trap & !stall;
@@ -592,34 +611,39 @@ always_ff @(posedge clk_run) begin
         mw_size     <= {mw_size,     mem_wstrb_mem};
         mw_rd       <= {mw_rd,       rd_addr_mem};
         mw_pc       <= {mw_pc,       pc_mem};
-        mw_result   <= {mw_result,   result_mem};
     end
 end
 
-logic [104:0] reg_mem_wb;
+// Results only move along for instructions that write a register
+always_ff @(posedge clk_run) begin
+    if (reg_wen_mem & !stall) mw_result[1] <= result_mem;
+    for (int k = 2; k <= LOAD_STAGES; k++)
+        if (mw_reg_wen[k-1] & !load_wait) mw_result[k] <= mw_result[k-1];
+end
+
 // Stage Register before WB
 always_ff @(posedge clk_run) begin
     if (!rst_n || load_wait)
-        reg_mem_wb <= 0;
+        {illegal_wb, instr_valid_wb, reg_wen_wb, rd_addr_wb} <= '0;
     else
-        reg_mem_wb <= {mw_illegal[LOAD_STAGES], mw_pc[LOAD_STAGES], mw_load[LOAD_STAGES], mw_valid[LOAD_STAGES], mw_rd[LOAD_STAGES],
-                       mw_reg_wen[LOAD_STAGES], mw_result[LOAD_STAGES], load_data};
+        {illegal_wb, instr_valid_wb, reg_wen_wb, rd_addr_wb} <=
+        {mw_illegal[LOAD_STAGES], mw_valid[LOAD_STAGES], mw_reg_wen[LOAD_STAGES], mw_rd[LOAD_STAGES]};
 end
 
-assign illegal_wb = reg_mem_wb[104];
-assign pc_wb = reg_mem_wb[103:72];
-assign mem_ren_wb = reg_mem_wb[71];
-assign instr_valid_wb = reg_mem_wb[70];
-assign rd_addr_wb = reg_mem_wb[69:65];
-assign reg_wen_wb = reg_mem_wb[64];
-assign alu_result_wb = reg_mem_wb[63:32];
-assign load_data_wb = reg_mem_wb[31:0];
+always_ff @(posedge clk_run) begin
+    if (!rst_n) begin
+        result_wb <= 32'd0;
+        pc_wb     <= 32'd0;
+    end else if (!load_wait) begin
+        if (mw_reg_wen[LOAD_STAGES]) result_wb <= mw_load[LOAD_STAGES] ? load_data : mw_result[LOAD_STAGES];
+        pc_wb <= mw_pc[LOAD_STAGES];
+    end
+end
 
 // instr_accept: debug signal, one pulse per retired instruction (the architectural counter is minstret in mrv32_csr)
 
 /** Write Back **/
-mrv32_wb wb(.wb_valid(instr_valid_wb), .reg_wen_in(reg_wen_wb), .mem_ren_in(mem_ren_wb),
-            .rd_addr_in(rd_addr_wb), .alu_result_in(alu_result_wb), .load_data_in(load_data_wb),
+mrv32_wb wb(.wb_valid(instr_valid_wb), .reg_wen_in(reg_wen_wb), .rd_addr_in(rd_addr_wb), .result_in(result_wb),
             .instr_accept(instr_accept), .rf_wen(rf_wen), .rf_waddr(rf_waddr), .rf_wdata(rf_wdata));
 
 // Pulses when an illegal instruction has trapped; without Zicsr, on every exception
@@ -628,18 +652,12 @@ assign illegal_instr = illegal_wb;
 /** Forwarding Connections (EX) **/
 // Load, CSR, multiply and divide results never come from MEM: producing them and using the ALU in one
 // cycle would be too slow, so their users wait in ID (load_stall).
-logic [31:0] fwd_val_mem;
-assign fwd_val_mem = (br_sel_mem == BR_ALWAYS) ? link_mem : alu_result_mem;
+// At most one source is selected, and rs*_val_ex is 0 while one is.
+assign rs1_fwd = (alu_result_mem & {32{rs1_in_mem_ex}}) | (mw_result[1] & {32{rs1_in_mw_ex}}) |
+                 (result_wb      & {32{rs1_in_wb_ex}})  | rs1_val_ex;
 
-assign rs1_fwd = rs1_in_mem_ex ? fwd_val_mem :
-                 rs1_in_mw_ex  ? mw_result[1] :
-                 rs1_in_wb_ex  ? load_data_wb :
-                                 rs1_val_ex;
-
-assign rs2_fwd = rs2_in_mem_ex ? fwd_val_mem :
-                 rs2_in_mw_ex  ? mw_result[1] :
-                 rs2_in_wb_ex  ? load_data_wb :
-                                 rs2_val_ex;
+assign rs2_fwd = (alu_result_mem & {32{rs2_in_mem_ex}}) | (mw_result[1] & {32{rs2_in_mw_ex}}) |
+                 (result_wb      & {32{rs2_in_wb_ex}})  | rs2_val_ex;
 
 /** Sleep **/
 // The clock stops once nothing needs it: older instructions have left the pipeline (loads have

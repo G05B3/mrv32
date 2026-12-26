@@ -189,6 +189,11 @@ make test SUITE=benchmarks CORES="v1.7 v1.7+i2k+d2k" ARGS=--slow-memory
 - With M and CSRs, the core is 18% smaller and its clock 12% faster, at the same CoreMark score per second: multiplications take 6 cycles
 - `make power` takes any program or suite
 
+### RTL v1.91 – Fewer and Quieter Registers
+
+- Exactly as many cycles as v1.9, with a 4 to 5% faster clock and 10% less energy for CoreMark
+- Predicted targets and return addresses no longer travel through the pipeline, and data registers only load what is used
+
 See `HW/RTL/README.md` for the details of each version and `Tests/README.md` for running the tests.
 
 The v1.1 core has been validated against the current MRVBench suite (`vadd`, `memcpy`, and `dotprod`) and achieves an approximately 3× speedup over v1.0 on these benchmarks.

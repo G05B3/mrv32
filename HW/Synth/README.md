@@ -58,13 +58,15 @@ Memories are not included. Typical conditions (25 °C, 1.8 V), after placement a
 | v1.8_zicsr_m | 201 MHz | 0.191 mm² | 9.74x | 9.79x |
 | v1.9 (RV32I) | 229 MHz | 0.115 mm² | 6.69x | 7.66x |
 | v1.9_zicsr_m | 225 MHz | 0.156 mm² | 8.79x | 9.89x |
+| v1.91 (RV32I) | 240 MHz | 0.110 mm² | 6.69x | 8.03x |
+| v1.91_zicsr_m | 234 MHz | 0.155 mm² | 8.79x | 10.3x |
 
 All before v1.8 were laid out with the default clock tree of the flow. With the present settings (see *Clock network*) older versions
 come out 5 to 6% smaller.
 
 The speed-ups are averages (geometric means) over MRVBench, small sizes. Treat differences of about 5% as noise: v1.4b
 has less logic than v1.4 and still came out slower.
-Routing costs more speed: v1.3 ends up at 141 MHz, v1.31 at 192 MHz, v1.4 at 213 MHz, v1.5 at 208 MHz, v1.6 at 217 MHz, v1.8 and v1.9 at 213 MHz (see `HW/Phys/README.md`).
+Routing costs more speed: v1.3 ends up at 141 MHz, v1.31 at 192 MHz, v1.4 at 213 MHz, v1.5 at 208 MHz, v1.6 at 217 MHz, v1.8 and v1.9 at 213 MHz, v1.91 at 222 MHz (see `HW/Phys/README.md`).
 
 What limits the clock:
 
@@ -76,6 +78,7 @@ What limits the clock:
 - v1.5, v1.5b: the second half of the multiplier in MEM (four layers of adders and the final 64-bit addition).
 - v1.6: forwarding load data from WB through the ALU in EX. Restarting fetch after a misprediction is close behind and is the limit after routing.
 - v1.6_zicsr_m: the second half of the multiplier, as in v1.5.
+- v1.91: looking up the next address in the BTB, and forwarding a result through the ALU.
 
 ## Clock network and energy
 
@@ -100,8 +103,10 @@ Energy per cycle in pJ (4 ns target), without memories:
 | v1.7_zicsr_m | 245 | 278 | 276 | 253 |
 | v1.7_zicsr_m_cg | 133 | 169 | 165 | 141 |
 | v1.8_zicsr_m | 133 | 167 | 164 | 138 |
-| **v1.9** | **89** | **113** | **113** | **96** |
-| **v1.9_zicsr_m** | **112** | **123** | **140** | **116** |
+| v1.9 | 89 | 113 | 113 | 96 |
+| v1.9_zicsr_m | 112 | 123 | 140 | 116 |
+| **v1.91** | **77** | **102** | **100** | **82** |
+| **v1.91_zicsr_m** | **99** | **112** | **125** | **101** |
 
 Asleep in `wfi`, v1.9 needs less than 0.1 pJ per cycle.
 

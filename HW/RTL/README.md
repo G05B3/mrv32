@@ -24,6 +24,7 @@ HW/
     ├── core_v1.7/
     ├── core_v1.8/
     ├── core_v1.9/
+    ├── core_v1.91/
     └── <current RTL sources>
 ```
 
@@ -685,6 +686,41 @@ Energy of RV32IM + Zicsr for the parts of CoreMark:
 
 - Cycles are the same as for v1.8 without multiplications. The matrix part takes 1.54x as many.
 - The plain core only gains the sleep.
+
+---
+
+## v1.91 — Fewer and Quieter Registers
+
+Measured on the same programs, v1.9 needed much more energy than Ibex, and the logic was not the reason: the registers and their clock were (`SW/Programs/CoreMark/README.md`). v1.91 takes exactly as many cycles as v1.9, but has fewer registers and clocks them less often.
+
+- **Predicted targets do not travel with the instructions.** The PC of the next instruction is the predicted target. EX compares it with the real one, without waiting for the carries of the addition, and MEM gets one bit (`target_ok_mem`).
+- **Return addresses come from the ALU** (PC + 4) instead of an adder and a register of their own. After a branch that was wrongly predicted taken, MEM adds the 4.
+- **One result register in front of WB** (`result_wb`) instead of one for loads and one for everything else.
+- **Data registers only load for instructions that use them:** PC, immediate, instruction bits, operands, store data, branch target, results. A flush clears the control signals and leaves the data alone. So `pc_kept_ex` and `pc_kept_mem` are only right for instructions that need their PC. `pc_ex`, `pc_mem`, `mw_pc` and `pc_wb` always are, but only exist for the testbench.
+- **Fetch** stores an instruction or a prediction only if the pipeline does not take it right away.
+- **The targets of the BTB are latches**, like the register file. The tags are not: a latch passes a new value on later than a flip-flop, and the tags still have to be compared. With both in latches, the plain core only reached 222 MHz.
+
+Two paths became shorter, which also made the plain core smaller:
+
+- **Forwarding:** the operand register is 0 while a value comes from elsewhere, so that EX can OR all sources instead of passing three multiplexers.
+- **Branches:** EX compares the operands of `beq` and `bne`, instead of MEM checking all 32 bits of their difference.
+
+### Results
+
+After placement and clock tree, 4 ns target:
+
+| | v1.9 | v1.91 |
+|---|---|---|
+| RV32I: clock, area | 229 MHz, 0.115 mm² | **240 MHz, 0.110 mm²** |
+| RV32I: CoreMark/s | 237 | **248** |
+| RV32I: energy per iteration | 107 µJ | **95 µJ** |
+| RV32IM + Zicsr: clock, area | 225 MHz, 0.156 mm² | **234 MHz**, 0.155 mm² |
+| RV32IM + Zicsr: CoreMark/s | 509 | **530** |
+| RV32IM + Zicsr: energy per iteration | 55 µJ | **49 µJ** |
+| Flip-flops, RV32I | 1,401 | 1,022 (288 of them became latches) |
+
+- Routed, the plain core reaches 222 MHz with 0.109 mm² (v1.9: 213 MHz, 0.112 mm²).
+- The block diagram `mrv32_v1.6.svg` still shows the separate adder for the return address and the choice between result and load data in WB.
 
 ---
 

@@ -35,7 +35,7 @@ echo "$core: $(basename "$netlist")"
 
 # Replace every cell with its function, taken from the timing library. Flattening
 # and dropping unused cell outputs makes the simulation many times faster.
-tag=$(cksum < "$netlist" | cut -d' ' -f1)
+tag=$(cat "$netlist" "$root/HW/Synth/add_probes.py" | cksum | cut -d' ' -f1)
 work=$out/$core-$tag; mkdir -p "$work"
 python3 "$root/HW/Synth/add_probes.py" "$netlist" "$work/probed.v" "$work/probes.svh"
 [ -s "$work/gates.v" ] || "${CONTAINER:-podman}" run --rm -v "$root:/mrv32" -v "$work/probed.v:/netlist.v:ro" "$image" bash -c "

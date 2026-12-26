@@ -14,6 +14,23 @@ Everything ends up in `build/flow/<core>-<period>ns/`, in a subfolder `sky130hd/
 - `reports/`: `6_finish.rpt` (timing, power), `5_route_drc.rpt` (design-rule violations, empty if there are none), and pictures of
   the layout such as `final_all.webp`
 
+## Results for v1.91
+
+Built for 4.2 ns. Plain RV32I with sleep, without caches.
+
+| | v1.91 |
+|---|---|
+| Meets setup and hold timing at | **4.5 ns (222 MHz)** |
+| Standard cells | 12,546 (0.109 mm²) |
+| Layout size | 0.217 mm², 51% filled |
+| Wire length | 0.39 m |
+| Design-rule and antenna violations | 0 |
+| Signal slope / load limit violations | 0 / 0 |
+| Hold margin | 0.15 ns |
+| Netlist matches the RTL | yes, 10 programs, 4 of them with sleep |
+
+Tried: 4.3 (missed by 0.10 ns), 4.4 (by 0.02), 4.5 and 4.6 ns.
+
 ## Results for v1.9
 
 Built for 4.5 ns. Plain RV32I with sleep, without caches.
