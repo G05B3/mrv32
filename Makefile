@@ -3,6 +3,7 @@
 #   make test                          run every test on the working copy
 #   make test SUITE=benchmarks         run one suite
 #   make test CORES="v1.0 work"        compare core versions
+#   make test SUITE=coremark           CoreMark, several minutes (downloads it on first use)
 #   make memtest                       random and directed tests on memories with other timings
 #   make cachetest [SEED=2]            random requests to the cache alone
 #   make run PROG=dotprod              run one program (name or path)
@@ -28,15 +29,18 @@ CORE_FLAGS := $(foreach c,$(CORES),-c $(c)) $(if $(REF),--ref $(REF))
 RISCV_TESTS_DIR := third_party/riscv-tests
 RISCV_TESTS_REV := d11abcf43810c3f3abcb3e033d4b7de165cd07e7
 
+COREMARK_DIR := third_party/coremark
+COREMARK_REV := 96a71e474305e2ba177bcc5427a46f5429582bc8
+
 SPIKE_SRC  := third_party/riscv-isa-sim
 SPIKE_REV  := 78cc59e5ef665e37cb397f14d32713a85f56bde3
 SPIKE_BIN  := third_party/spike/bin/spike
 SPIKE_JOBS ?= 3
 
 # What a suite needs before it can run
-NEEDS := $(if $(filter all rv32ui rv32um rv32mi,$(SUITE)),riscv-tests) $(if $(SPIKE),,$(if $(filter iss,$(REF)),,spike))
+NEEDS := $(if $(filter coremark,$(SUITE)),coremark) $(if $(filter all rv32ui rv32um rv32mi,$(SUITE)),riscv-tests) $(if $(SPIKE),,$(if $(filter iss,$(REF)),,spike))
 
-.PHONY: help test memtest cachetest run sim pipeline wave suites riscv-tests spike synth pnr gatesim timing clean
+.PHONY: help test memtest cachetest run sim pipeline wave suites riscv-tests coremark spike synth pnr gatesim timing clean
 
 help:
 	@sed -n 's/^#   //p' Makefile
@@ -102,6 +106,15 @@ $(RISCV_TESTS_DIR)/.rev-$(RISCV_TESTS_REV):
 	git -C $(RISCV_TESTS_DIR) fetch -q --depth 1 https://github.com/riscv-software-src/riscv-tests $(RISCV_TESTS_REV)
 	git -C $(RISCV_TESTS_DIR) checkout -q FETCH_HEAD
 	git -C $(RISCV_TESTS_DIR) submodule update -q --init --depth 1 env
+	touch $@
+
+coremark: $(COREMARK_DIR)/.rev-$(COREMARK_REV)
+
+$(COREMARK_DIR)/.rev-$(COREMARK_REV):
+	mkdir -p $(COREMARK_DIR)
+	git init -q $(COREMARK_DIR)
+	git -C $(COREMARK_DIR) fetch -q --depth 1 https://github.com/eembc/coremark $(COREMARK_REV)
+	git -C $(COREMARK_DIR) checkout -q FETCH_HEAD
 	touch $@
 
 spike: $(SPIKE_BIN)

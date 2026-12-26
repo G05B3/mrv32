@@ -589,7 +589,7 @@ The options were compared in a model that follows recorded runs of v1.61 and is 
 
 - One line of write buffer is enough: 2, 4 and 8 lines bring nothing more.
 - Without a write buffer, two lines ahead are not better than one, nor is a separate buffer for prefetched lines.
-- **Prefetching instructions brings nothing yet.** The programs fit into 2 KB: 120 misses in 115,304 instructions, and no misses at all would only be 1.4% faster. In a 256-byte cache, `quicksort` misses often, but prefetching makes it slower at any distance from 1 to 8 lines: four instructions take the core 4 to 5 cycles and the memory 13, so it falls behind however early it is asked. Looking further ahead needs a memory that overlaps requests, and a better branch predictor to know where to look.
+- **Prefetching instructions brings nothing yet** on MRVBench (CoreMark, added later, does miss: see `SW/Programs/CoreMark/`). The programs fit into 2 KB: 120 misses in 115,304 instructions, and no misses at all would only be 1.4% faster. In a 256-byte cache, `quicksort` misses often, but prefetching makes it slower at any distance from 1 to 8 lines: four instructions take the core 4 to 5 cycles and the memory 13, so it falls behind however early it is asked. Looking further ahead needs a memory that overlaps requests, and a better branch predictor to know where to look.
 
 ---
 

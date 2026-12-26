@@ -1,0 +1,18 @@
+description: CoreMark, the usual benchmark for microcontrollers (slow; not part of `all`)
+cores: [work, work_m]
+defaults:
+  expect: tohost 0
+  max_instrs: 5000000
+  reference: spike
+tests:
+  - name: coremark
+    source: SW/Programs/CoreMark/core_portme.c
+    with: third_party/coremark/core_*.c
+    cflags: -O2
+    iterations: 1
+  # The options of Ibex's published score
+  - name: coremark_o3
+    source: SW/Programs/CoreMark/core_portme.c
+    with: third_party/coremark/core_*.c
+    cflags: -O3 -falign-functions=16 -funroll-all-loops -finline-functions -falign-jumps=4 -mtune=sifive-3-series
+    iterations: 1

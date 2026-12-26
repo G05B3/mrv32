@@ -110,6 +110,8 @@ tests:
   - source: SW/Programs/MRVBench/vadd.c
     name: vadd_O2            # needed when one program appears twice
     cflags: -O2
+    with: third_party/x/*.c  # more source files for the same program
+    iterations: 1            # passed as -DITERATIONS=1; adds a table with iterations per second and MHz
     suffix: _x               # added to every name, when a glob is used twice
     fast_memory: true        # counts exact cycles, so leave it out with --slow-memory and --random-memory
   - name: small_test         # inline assembly
@@ -136,6 +138,7 @@ the rules for adding one.
 make test SUITE=benchmarks CORES="v1.2 v1.3"            # small sizes, also part of `all`
 make test SUITE=benchmarks_large                        # large sizes, several minutes
 make run PROG=quicksort                                 # one benchmark
+make test SUITE=coremark                                # CoreMark, several minutes, see SW/Programs/CoreMark/
 ```
 
 Programs mark their kernel with `bench_start(id)` and `bench_stop()`. For those programs, all metrics

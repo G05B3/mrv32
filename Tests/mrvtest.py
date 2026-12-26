@@ -29,10 +29,10 @@ ROOT = Path(__file__).resolve().parent.parent
 RTL, SIM, SW = ROOT / "HW/RTL", ROOT / "HW/Sim", ROOT / "SW"
 SUITES, BUILD = ROOT / "Tests/suites", ROOT / "build"
 PREFIX = os.environ.get("RISCV_PREFIX", "riscv64-unknown-elf-")
-TIMEOUT = 300  # seconds of wall time per tool invocation
+TIMEOUT = 300  # seconds of wall time per tool invocation (long simulations get more)
 SPIKE_TIMEOUT = 60
 DEFAULTS = {"max_instrs": 20000, "cflags": [], "xfail": None, "expect": None, "reference": "iss", "skip": [], "only": [], "needs": [], "lacks": [], "suffix": "",
-            "fast_memory": False}
+            "fast_memory": False, "with": [], "iterations": 0}
 REFERENCES = ("iss", "spike", "none")
 # Spike has its own devices in the first pages, so its programs are linked here and the
 # RTL gets a jump from the reset address.
@@ -48,14 +48,14 @@ class TestError(Exception):
     """A problem with the setup (suite, tools, compilation), not a core mismatch."""
 
 
-def sh(cmd, **kw):
+def sh(cmd, timeout=TIMEOUT, **kw):
     try:
         r = subprocess.run([str(c) for c in cmd], capture_output=True, text=True,
-                           errors="replace", timeout=TIMEOUT, **kw)
+                           errors="replace", timeout=timeout, **kw)
     except FileNotFoundError:
         raise TestError(f"{cmd[0]} not found; is it installed?")
     except subprocess.TimeoutExpired:
-        raise TestError(f"{Path(str(cmd[0])).name} took more than {TIMEOUT}s")
+        raise TestError(f"{Path(str(cmd[0])).name} took more than {timeout}s")
     if r.returncode:
         raise TestError(f"{Path(str(cmd[0])).name} failed:\n{(r.stderr or r.stdout).strip()[:2000]}")
     return r
@@ -83,6 +83,12 @@ def expand(entry, defaults, origin):
     base = {**DEFAULTS, **defaults, **{k: v for k, v in entry.items() if k in DEFAULTS}}
     if isinstance(base["cflags"], str):
         base["cflags"] = base["cflags"].split()
+    extra = [base["with"]] if isinstance(base["with"], str) else base["with"]
+    base["with"] = [Path(p) for pattern in extra for p in sorted(glob.glob(str(ROOT / pattern)))]
+    if extra and not base["with"]:
+        raise TestError(f"{origin}: nothing matches {', '.join(extra)}" + " (run `make coremark` first)" * ("coremark" in extra[0]))
+    if base["iterations"]:
+        base["cflags"] = [*base["cflags"], f"-DITERATIONS={base['iterations']}"]
     if base["reference"] not in REFERENCES:
         raise TestError(f"{origin}: reference must be one of {', '.join(REFERENCES)}")
     if base["reference"] == "none" and not base["expect"]:
@@ -304,7 +310,9 @@ def compile_program(test, has_m=False):
     has_m lets the compiler use the M extension; assembly may always contain it."""
     src = test["path"]
     spike = test["reference"] == "spike"
-    out = BUILD / "elf" / f"{test['name']}-{digest(src, src, spike, has_m, *test['cflags'])[:12]}"
+    folders = sorted({p.parent for p in [src, *test["with"]]}) if test["with"] else []
+    parts = [*test["with"], *(h for f in folders for h in sorted(f.glob("*.h")))]
+    out = BUILD / "elf" / f"{test['name']}-{digest(src, src, spike, has_m, *test['cflags'], *parts)[:12]}"
     out.mkdir(parents=True, exist_ok=True)
     script = (SW / "Link/link.ld").read_text()
     if spike:
@@ -319,7 +327,8 @@ def compile_program(test, has_m=False):
     cmd = [f"{PREFIX}gcc", f"-march={march}", "-mabi=ilp32", "-ffreestanding", "-nostdlib",
            "-nostartfiles", f"-I{SW}/ISS/Include", f"-I{SW}/Lib"]
     if src.suffix == ".c":
-        cmd += [f"-T{ld}", f"-Wl,-L{SW}/Link", *test["cflags"], SW / "Link/crt0.s", src, "-lgcc"]
+        cmd += [f"-T{ld}", f"-Wl,-L{SW}/Link", *test["cflags"], *(f"-I{f}" for f in folders),
+                SW / "Link/crt0.s", src, *test["with"], "-lgcc"]
     elif src.suffix == ".S":  # riscv-tests style: preprocessed, brings its own _start
         rvt = ROOT / "third_party/riscv-tests"
         cmd += [f"-I{ROOT}/Tests/env", f"-I{rvt}/isa/macros/scalar", f"-I{rvt}/env", f"-T{ld}", f"-Wl,-L{SW}/Link",
@@ -522,7 +531,7 @@ def run_one(test, core, refs, args, git):
                 f"+STOP_ON_ILLEGAL={int(kind == 'iss' or test['expect'] == 'illegal')}"]
         if args.vcd:
             plus.append("+VCD=wave.vcd")
-        r = sh(["vvp", "-n", core["path"], *plus], cwd=d)
+        r = sh(["vvp", "-n", core["path"], *plus], timeout=max(TIMEOUT, settings["max_instrs"] // 4000), cwd=d)
         (d / "rtl.out").write_text(r.stdout + r.stderr)
         if m := re.search(r"MRV_STATS cycles=(\d+) instret=(\d+) load=(\d+) store=(\d+) load_use=(\d+) div=(\d+) imiss=(\d+) dmiss=(\d+)", r.stdout):
             stats = make_stats(m.groups(), core["profile"])
@@ -544,7 +553,7 @@ def run_one(test, core, refs, args, git):
     result = {
         "test": test["name"], "core": core["name"], "status": status, "detail": detail, **stats,
         "xfail": xfail, "hash": key, "dir": rel(d), "source": rel(test["path"]), "cflags": test["cflags"],
-        "settings": settings, "expect": test["expect"],
+        "iterations": test["iterations"], "settings": settings, "expect": test["expect"],
         "inputs": {"program": test["image"], "rtl": core["hash"], "reference": ref["hash"]},
         "tools": {"iverilog": core["iverilog"], "gcc": git["gcc"]},
         "git": {"commit": git["commit"], "dirty": git["dirty"]},
@@ -673,6 +682,11 @@ def metric_tables(by_test, cores, profile):
         rows.append(["average (geomean)", *[""] * len(cores), *means])
         table(f"Speed-up over {cores[0]} (cycles, timed regions)",
               ["", *cores, *[f"{c} gain" for c in cores[1:]]], rows)
+
+    rows = [[t, c, r["iterations"], f"{r['cycles']:,}", f"{1e6 * r['iterations'] / r['cycles']:.2f}"]
+            for t, row in timed.items() for c in cores if "regions" in (r := row.get(c, {})) and r["iterations"]]
+    if rows:
+        table("Score: iterations per second for each MHz (for CoreMark: CoreMark/MHz)", ["", "core", "iterations", "cycles", "score"], rows)
 
     regions = []
     for t, row in timed.items():

@@ -19,7 +19,7 @@ The Roadmap and Long-Term Goals in `README.md` are loose ideas, not decisions. D
 - `HW/RTL/instant_mem.sv`: zero-latency alternative that defines the same module name; never compile both. Does not work with v1.3 and later.
 - `Tests/`: test runner (`mrvtest.py`), YAML suites, random program generator. Format described in `Tests/README.md`.
 - `HW/Sim/mrv_tb.sv`: the testbench the runner uses. The rest of `HW/Sim/` is older testbenches and prebuilt hex programs.
-- `SW/Programs/MRVBench/`: the main performance suite: self-checking C kernels, rules in its README. `SW/Programs/SimpleBench/`: small assembly/C tests.
+- `SW/Programs/MRVBench/`: the main performance suite: self-checking C kernels, rules in its README. `SW/Programs/SimpleBench/`: small assembly/C tests. `SW/Programs/CoreMark/`: port of CoreMark (downloaded, never modified), results, and the comparison with Ibex and PicoRV32.
 - `SW/Lib/`: header-only bare-metal I/O (`mrv_printf`, `mrv_exit`). `SW/Link/`: `crt0.s`, linker script, memory map.
 - `HW/Synth/`: synthesis, timing and netlist checks for SKY130 (OpenROAD-flow-scripts in a podman container). `HW/Phys/`: place and route results; same scripts.
 
@@ -60,6 +60,7 @@ make pipeline PROG=vadd                      # how instructions move through the
 make wave PROG=hazard1                       # compare one program and open GTKWave
 make test SUITE=benchmarks                   # metric tables: speed-ups, instruction mix, lost cycles (also .csv)
 make test SUITE=benchmarks_large             # larger inputs, several minutes, not part of `all`
+make test SUITE=coremark                     # CoreMark/MHz of the plain core and with M, several minutes
 make synth CORES=v1.3 PERIOD=5.0             # clock and area estimate, 2-4 min per core; `make timing` for the table
 make pnr CORES=v1.3 PERIOD=6.5               # full layout, about 30 min
 ```
