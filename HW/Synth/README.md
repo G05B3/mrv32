@@ -23,6 +23,8 @@ make timing                                 # table of all results so far
 make timing BENCH=build/reports/<file>.json # ... combined with the cycles of a multi-core benchmark run
 make gatesim CORES=v1.3 PERIOD=5.0          # compare a netlist with its RTL (run `make test` first)
 make synth CORES=v1.6_zicsr_m PERIOD=4.5    # with extensions; before v1.6: v1.31b is without Zicsr, v1.5i without M
+make synth CORES=v1.7_cg PERIOD=4.0         # with clock gates (from v1.8 on always)
+make power CORES=v1.8 PERIOD=4.0            # energy per cycle while running parts of CoreMark (after make synth)
 make synth CORES=cache_2k2w PERIOD=4.5      # a cache of the working copy on its own: 2 KB, 2 ways (dcache_2k2w: data cache, with prefetching)
 ```
 
@@ -49,12 +51,17 @@ Memories are not included. Typical conditions (25 °C, 1.8 V), after placement a
 | v1.5i (no M) | 225 MHz | 0.166 mm² | 5.62x | 6.32x |
 | v1.6 (RV32I) | 229 MHz | 0.148 mm² | 6.45x | 7.40x |
 | v1.6_zicsr_m | 197 MHz | 0.235 mm² | 9.74x | 9.58x |
-| v1.61 (RV32I) | 231 MHz | 0.148 mm² | 6.69x | 7.73x |
-| v1.61_zicsr_m | 195 MHz | 0.236 mm² | 9.74x | 9.49x |
+| v1.61, v1.7 (RV32I) | 233 MHz | 0.148 mm² | 6.69x | 7.79x |
+| v1.61_zicsr_m, v1.7_zicsr_m | 199 MHz | 0.240 mm² | 9.74x | 9.69x |
+| v1.8 (RV32I) | 229 MHz | 0.114 mm² | 6.69x | 7.66x |
+| v1.8_zicsr_m | 201 MHz | 0.191 mm² | 9.74x | 9.79x |
+
+All but v1.8 were laid out with the default clock tree of the flow. With the present settings (see *Clock network*) older versions
+come out 5 to 6% smaller.
 
 The speed-ups are averages (geometric means) over MRVBench, small sizes. Treat differences of about 5% as noise: v1.4b
 has less logic than v1.4 and still came out slower.
-Routing costs more speed: v1.3 ends up at 141 MHz, v1.31 at 192 MHz, v1.4 at 213 MHz, v1.5 at 208 MHz and v1.6 at 217 MHz (see `HW/Phys/README.md`).
+Routing costs more speed: v1.3 ends up at 141 MHz, v1.31 at 192 MHz, v1.4 at 213 MHz, v1.5 at 208 MHz, v1.6 at 217 MHz and v1.8 at 213 MHz (see `HW/Phys/README.md`).
 
 What limits the clock:
 
@@ -66,6 +73,28 @@ What limits the clock:
 - v1.5, v1.5b: the second half of the multiplier in MEM (four layers of adders and the final 64-bit addition).
 - v1.6: forwarding load data from WB through the ALU in EX. Restarting fetch after a misprediction is close behind and is the limit after routing.
 - v1.6_zicsr_m: the second half of the multiplier, as in v1.5.
+
+## Clock network and energy
+
+- **Groups:** by default the flow makes groups of one or two registers per branch of the clock tree, and copies every clock gate for
+  each group (80 gates became 1,023). `CTS_CLUSTER_SIZE` and `CTS_CLUSTER_DIAMETER` in `config.mk` allow 50 registers within 400 µm.
+- **Clock gates:** inserted by Yosys (`INFER_CLKGATES`) from v1.8 on, and for older cores with `_cg` in the name.
+- **Energy:** `power.sh` simulates the placed netlist for 1000 cycles in each part of CoreMark (`SW/Programs/CoreMark/parts.c`) and lets
+  OpenROAD compute the power from the recorded signals. The estimate in the reports of the flow assumes an activity instead,
+  and is 25% too low for a core with clock gates.
+
+Energy per cycle in pJ (4 ns target), without memories:
+
+| | Lists | Matrices | State machine | Waiting in a loop |
+|---|---|---|---|---|
+| v1.7 (default clock tree) | 245 | 269 | 269 | 253 |
+| v1.7 | 182 | 206 | 206 | 190 |
+| v1.7_cg | 95 | 120 | 120 | 103 |
+| **v1.8** | **88** | **114** | **113** | **94** |
+| v1.7_zicsr_m (default clock tree) | 326 | 360 | 358 | 335 |
+| v1.7_zicsr_m | 245 | 278 | 276 | 253 |
+| v1.7_zicsr_m_cg | 133 | 169 | 165 | 141 |
+| **v1.8_zicsr_m** | **133** | **167** | **164** | **138** |
 
 ## Caches
 
@@ -111,7 +140,9 @@ for example, the upper bits of the counters never change. With ten random gates 
 - `cache.mk`, `cache.sdc`, `cache_macro.tcl`, `cache_pdn.tcl`, `cache_ram_sky130.sv`: the same for a cache on its own.
 - `report.py`: the `make timing` tables.
 - `report_paths.tcl`: prints the slowest paths of a design (OpenROAD script; needs `ODB` and `SDC`, optionally `SPEF`).
-- `gatesim.sh`, `gate_tb.sv`, `add_probes.py`: the netlist check.
+- `gatesim.sh`, `gate_tb.sv`, `add_probes.py`: the netlist check. `NETLIST` selects another netlist, such as the placed one in `build/power/`.
+- `power.sh`, `power_tb.sv`, `power.tcl`: energy per cycle.
+- `cells_sky130.sv`: the clock gate and latch cells that replace two modules of the RTL. `clock_gates.v`: models of the clock gates for simulation.
 
 The RTL uses some signals before declaring them, and `mrv32_lsu.sv` has no package import of its own. Icarus accepts this, while the
 synthesis front end needs the options in `config.mk`.

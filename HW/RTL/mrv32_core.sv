@@ -1,5 +1,5 @@
 //==============================================================================
-// Module: mrv32_core v1.61
+// Module: mrv32_core v1.8
 //------------------------------------------------------------------------------
 // Description:
 //   In-order pipelined RV32I core. Zicsr with machine-mode traps, and M, are options.
@@ -35,10 +35,11 @@
 //     instead of refetching, and is not predicted
 //   - FETCH_DEPTH: instructions the fetch unit can buffer, a power of two. 4 is enough for
 //     memory latencies up to 3 cycles
-//   - RF_LATCHES = 1 makes the registers of latches instead of flip-flops (smaller)
+//   - RF_LATCHES = 1 (default) makes the register file of latches, which are smaller than
+//     flip-flops. 0 is for FPGAs, which have no use for that
 //
 // Author: Martim Bento
-// Date  : 25/12/2026
+// Date  : 26/12/2026
 //==============================================================================
 
 import mrv32_pkg::*;
@@ -51,7 +52,7 @@ module mrv32_core #(
     parameter bit STATIC_PREDICT = 1'b0,
     parameter bit SKIP = 1'b1,
     parameter integer FETCH_DEPTH = 4,
-    parameter bit RF_LATCHES = 1'b0,
+    parameter bit RF_LATCHES = 1'b1,
     parameter logic [31:0] PERIPH_BASE = 32'h10000000,
     parameter logic [31:0] PERIPH_END = 32'h10001000
 ) (

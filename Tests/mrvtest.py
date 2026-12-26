@@ -206,7 +206,8 @@ def find_spike(has_m):
 
 
 # From v1.6 on a plain name means RV32I, and _zicsr and _m add extensions, in any combination.
-EXTENSIONS = {"zicsr": ".ZICSR(1)", "m": ".RV32M(1)", "lrf": ".RF_LATCHES(1)"}
+# From v1.8 on _ff makes the register file of flip-flops instead of latches.
+EXTENSIONS = {"zicsr": ".ZICSR(1)", "m": ".RV32M(1)", "ff": ".RF_LATCHES(0)"}
 # Before that a plain name had them all: a final b means without Zicsr, a final i without M
 VARIANTS = {"v1.31b": ("v1.31", ".ZICSR(0)"), "v1.4b": ("v1.4", ".ZICSR(0)"),
             "v1.5b": ("v1.5", ".ZICSR(0)"), "v1.5i": ("v1.5", ".RV32M(0)")}

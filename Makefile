@@ -16,6 +16,7 @@
 #   make synth CORES=v1.3 PERIOD=5.0  synthesise and place (clock and area estimate); needs podman
 #   make pnr CORES=v1.3 PERIOD=6.5    full place and route, down to the GDS layout
 #   make gatesim CORES=v1.3 PERIOD=5.0  compare the netlist with the RTL on random programs
+#   make power CORES=v1.8 PERIOD=4.0  energy per cycle on parts of CoreMark; after make synth
 #   make timing [BENCH=<report.json>] summarise clock, area and, with a benchmark report, real speed
 #   make clean                         delete build/
 
@@ -40,7 +41,7 @@ SPIKE_JOBS ?= 3
 # What a suite needs before it can run
 NEEDS := $(if $(filter coremark power,$(SUITE)),coremark) $(if $(filter all rv32ui rv32um rv32mi,$(SUITE)),riscv-tests) $(if $(SPIKE),,$(if $(filter iss,$(REF)),,spike))
 
-.PHONY: help test memtest cachetest run sim pipeline wave suites riscv-tests coremark spike synth pnr gatesim timing clean
+.PHONY: help test memtest cachetest run sim pipeline wave suites riscv-tests coremark spike synth pnr gatesim power timing clean
 
 help:
 	@sed -n 's/^#   //p' Makefile
@@ -90,6 +91,11 @@ pnr:
 # Uses the routed netlist if there is one. The programs come from the random and csr suites.
 gatesim:
 	set -e; $(foreach c,$(FLOW_CORES),HW/Synth/gatesim.sh $(c) $(PERIOD) $(GATE_TESTS);)
+
+# The programs are compiled and checked by the suite first. A core ending in _cg has the same RTL as without
+power: coremark $(if $(SPIKE),,spike)
+	$(RUN) power $(foreach c,$(FLOW_CORES),-c $(c:_cg=))
+	set -e; $(foreach c,$(FLOW_CORES),HW/Synth/power.sh $(c) $(PERIOD);)
 
 timing:
 	python3 HW/Synth/report.py $(BENCH)

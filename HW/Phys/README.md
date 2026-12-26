@@ -14,6 +14,23 @@ Everything ends up in `build/flow/<core>-<period>ns/`, in a subfolder `sky130hd/
 - `reports/`: `6_finish.rpt` (timing, power), `5_route_drc.rpt` (design-rule violations, empty if there are none), and pictures of
   the layout such as `final_all.webp`
 
+## Results for v1.8
+
+Built for 4.5 ns, like v1.6. Plain RV32I, without caches.
+
+| | v1.8 | v1.6 |
+|---|---|---|
+| Meets setup and hold timing at | **4.7 ns (213 MHz)** | 4.6 ns (217 MHz) |
+| Standard cells | 12,463 (**0.110 mm²**) | 16,226 (0.144 mm²) |
+| Layout size | **0.222 mm²**, 50% filled | 0.280 mm², 52% filled |
+| Wire length | 0.38 m | 0.46 m |
+| Design-rule and antenna violations | 0 | 0 |
+| Signal slope / load limit violations | 0 / 0 | 0 / 0 |
+| Netlist matches the RTL | yes, 10 programs | yes, 9 programs |
+
+Tried: 4.5 (missed by 0.14 ns), 4.6 (by 0.06), 4.7, 4.8, 5.0 and 10 ns. The slowest path takes the answer of the data memory
+(`b_rvalid`) to the stall of the EX/MEM register. The hold margin is small, 0.01 ns, so a real chip would need more.
+
 ## Results for v1.6
 
 Built for 4.5 ns. Plain RV32I, without caches. From v1.6 on, only the plain core is laid out by default.

@@ -18,7 +18,7 @@ base=${core%%_*} params=
 case $core in *b) base=${core%b} params=".ZICSR(0)" ;; *i) base=${core%i} params=".RV32M(0)" ;; esac
 case ${core}_ in *_zicsr_*) params=".ZICSR(1)" ;; esac
 case ${core}_ in *_m_*) params="$params${params:+,}.RV32M(1)" ;; esac
-case ${core}_ in *_lrf_*) params="$params${params:+,}.RF_LATCHES(1)" ;; esac
+case ${core}_ in *_ff_*) params="$params${params:+,}.RF_LATCHES(0)" ;; esac
 [ -z "$params" ] || params="-DCORE_PARAMS=$params"
 dir=$root/HW/RTL; [ "$base" = work ] || dir=$dir/core_$base
 ready=; ! grep -q a_ready "$dir/mrv32_core.sv" || ready=-DHAS_READY
@@ -42,12 +42,14 @@ python3 "$root/HW/Synth/add_probes.py" "$netlist" "$work/probed.v" "$work/probes
         read_verilog /netlist.v; hierarchy -top mrv32_core; flatten; opt_clean -purge; rename mrv32_core mrv32_core_gates;
         write_verilog -noattr /mrv32/build/gatesim/$core-$tag/gates.v'"
 
+# Own files, so that several checks can run at the same time
+own=$(mktemp -d "$work/run.XXXXXX"); trap 'rm -rf "$own"' EXIT
 sed -E 's/^(  )reg (.*);$/\1reg \2= $random(seed);/; s/^  input clk;/  integer seed = `SEED;\n  input clk;/' \
-    "$work/gates.v" > "$work/init.v"
-sim=$work/seed${SEED:-1}.vvp
+    "$work/gates.v" > "$own/init.v"
+sim=$own/sim.vvp
 iverilog -g2012 $params $ready -I"$work" -s gate_tb -o "$sim" "$dir/mrv32_pkg.sv" \
     -DSEED="${SEED:-1}" $(ls "$dir"/mrv32_*.sv | grep -vE "mrv32_(pkg|cache)") "$root/HW/RTL/mem_dual_port.sv" "$root/HW/RTL/mem_random.sv" \
-    "$root/HW/Synth/gate_tb.sv" "$work/init.v" 2>&1 | grep -v "sorry: constant selects" || true
+    "$root/HW/Synth/gate_tb.sv" "$own/init.v" 2>&1 | grep -v "sorry: constant selects" || true
 status=0
 for test in "$@"; do
     hex=$(ls -t "$root"/build/runs/"$test"/*/prog.hex 2>/dev/null | head -1)

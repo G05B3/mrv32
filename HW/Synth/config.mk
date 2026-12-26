@@ -15,7 +15,7 @@ export SYNTH_SLANG_ARGS   = --single-unit --allow-use-before-declare
 export VERILOG_TOP_PARAMS = $(CORE_PARAMS)
 export SDC_FILE           = /mrv32/HW/Synth/constraints.sdc
 
-# 1 for cores with _cg at the end of their name
+# 1 from v1.8 on, and for older cores with _cg at the end of their name
 export INFER_CLKGATES = $(CLOCK_GATES)
 
 # Registers that share a branch of the clock network, and how far apart they may be (µm). The

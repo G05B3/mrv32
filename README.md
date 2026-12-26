@@ -64,6 +64,7 @@ Run them from the repository root. Everything is written to `build/`, and `make 
 | `make pipeline PROG=vadd` | Show how instructions move through the pipeline, as text, as a picture and as a page for the browser |
 | `make wave PROG=hazard1` | Run a program and open its waveform in GTKWave |
 | `make synth CORES=v1.6 PERIOD=4.5` | Estimate clock and area in SKY130 (a few minutes) |
+| `make power CORES=v1.8 PERIOD=4.5` | Energy per cycle while running parts of CoreMark (after `make synth`) |
 | `make pnr CORES=v1.6 PERIOD=4.5` | Full layout with place and route (about 30 minutes) |
 
 `PROG` is a path, or the name of a program in the test suites. The first `make run` or `make test` downloads and builds the
@@ -78,6 +79,7 @@ reference simulator Spike, which takes several minutes.
 | `v1.6` | RV32I |
 | `v1.6_zicsr_m` | with CSRs and traps, and multiplication and division (also separately: `v1.6_zicsr`, `v1.6_m`) |
 | `v1.7+i2k+d2k` | with a 2 KB instruction and a 2 KB data cache |
+| `v1.8_ff` | with a register file of flip-flops instead of latches, for FPGAs |
 
 Caches only make sense with a slow memory. To see what they bring:
 
@@ -173,6 +175,12 @@ make test SUITE=benchmarks CORES="v1.7 v1.7+i2k+d2k" ARGS=--slow-memory
 - The data cache collects stores to a line and writes them together, and fetches the next line of an array before it is needed
 - 1.18x fewer cycles on average on a memory that takes 10 cycles per request (`memcpy` 1.91x), 1.29x with 20 cycles
 - `make cachetest` tests the cache on its own with random requests
+
+### RTL v1.8 – Less Area and Energy
+
+- Exactly as many cycles as v1.7, but the plain core is 23% smaller and needs 59% less energy for CoreMark
+- Clock gates, larger groups in the clock tree, and a register file made of latches
+- `make power` measures the energy of a core while it runs parts of CoreMark
 
 See `HW/RTL/README.md` for the details of each version and `Tests/README.md` for running the tests.
 

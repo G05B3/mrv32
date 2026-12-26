@@ -22,6 +22,7 @@ HW/
     ├── core_v1.6/
     ├── core_v1.61/
     ├── core_v1.7/
+    ├── core_v1.8/
     └── <current RTL sources>
 ```
 
@@ -590,6 +591,44 @@ The options were compared in a model that follows recorded runs of v1.61 and is 
 - One line of write buffer is enough: 2, 4 and 8 lines bring nothing more.
 - Without a write buffer, two lines ahead are not better than one, nor is a separate buffer for prefetched lines.
 - **Prefetching instructions brings nothing yet** on MRVBench (CoreMark, added later, does miss: see `SW/Programs/CoreMark/`). The programs fit into 2 KB: 120 misses in 115,304 instructions, and no misses at all would only be 1.4% faster. In a 256-byte cache, `quicksort` misses often, but prefetching makes it slower at any distance from 1 to 8 lines: four instructions take the core 4 to 5 cycles and the memory 13, so it falls behind however early it is asked. Looking further ahead needs a memory that overlaps requests, and a better branch predictor to know where to look.
+
+---
+
+## v1.8 — Less Area and Energy
+
+v1.8 takes exactly as many cycles as v1.7. It is about what the core costs: 23% less area and 59% less energy for the plain core. The caches are unchanged.
+
+### Clock gating
+
+Most registers keep their value in most cycles, but still receive a clock edge every time. From v1.8 on, the synthesis tool gives each group of registers with a common enable its own clock gate: a latch that takes over the enable while the clock is low, and an AND. Without the latch, an enable that changes while the clock is high would cause a short false pulse.
+
+This needs no change in the RTL, only an `if (enable)` without anything of higher priority. Registers that are cleared by a flush are not gated, because the flush comes first. That is most of the pipeline, which moves in nearly every cycle anyway.
+
+### Register file made of latches (`RF_LATCHES`, on by default)
+
+A latch with a reset is a third smaller than a flip-flop with a reset. In `mrv32_rf_latch.sv` every register has its own clock gate:
+
+- When an instruction enters WB, the gate of its destination opens for the first half of that cycle and the latches follow the result.
+- The result comes from the registers in front of WB and stays put for the whole cycle, so no copy of it is needed. The gate must be told one cycle early, from the stage before WB.
+- The new value shows up during the WB cycle instead of after it. ID takes a value that is in WB from there, so nothing depends on it.
+
+`v1.8_ff` is the version with flip-flops (`mrv32_rf.sv`), for FPGAs. `mrv32_clock_gate.sv` and `mrv32_latch.sv` describe the function; synthesis replaces them with cells of the library (`HW/Synth/cells_sky130.sv`).
+
+### Results
+
+After placement and clock tree, 4 ns target. The energy is measured on the parts of CoreMark (`HW/Synth/power.sh`), without memories:
+
+| | RV32I: clock | area | energy per iteration | RV32IM + Zicsr: clock | area | energy per iteration |
+|---|---|---|---|---|---|---|
+| v1.7 | 233 MHz | 0.148 mm² | 258 µJ | 199 MHz | 0.240 mm² | 138 µJ |
+| + larger groups in the clock tree | 230 MHz | 0.141 mm² | 197 µJ | 200 MHz | 0.226 mm² | 105 µJ |
+| + clock gates | 238 MHz | 0.125 mm² | 113 µJ | 200 MHz | 0.198 mm² | 61 µJ |
+| **+ latches (v1.8)** | **229 MHz** | **0.114 mm²** | **107 µJ** | **201 MHz** | **0.191 mm²** | **61 µJ** |
+
+- The first step is a setting of the flow (`HW/Synth/config.mk`), which helps every version.
+- The slowest path of the plain core is the same kind with and without latches; the differences in clock are noise.
+- Routed, the plain core reaches 213 MHz with 0.110 mm² (v1.6: 217 MHz, 0.144 mm²), see `HW/Phys/README.md`.
+- Waiting for a flag in a loop still takes 94 pJ per cycle, almost as much as working (88 to 114 pJ).
 
 ---
 
