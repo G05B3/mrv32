@@ -34,21 +34,23 @@ Unlike MRVBench, CoreMark does not fit into a 2 KB instruction cache: 10 misses 
 
 ## Compared with other cores
 
-### v1.9
+### v1.91
 
 All with clock gates and the clock tree settings of `HW/Synth/config.mk`, after placement and clock tree, and with energy measured on the parts of CoreMark (`make power`, `HW/Synth/compare/compare.py`). Cycles and memories as in the reference below: 1 cycle for PicoRV32 and Ibex, 2 cycles for MRV32.
 
 | | Clock | Area | CoreMark/s | per mm² | Energy per cycle | Energy per iteration |
 |---|---|---|---|---|---|---|
 | PicoRV32 (RV32I) | 295 MHz | **0.071 mm²** | 86 | 1,210 | **34 pJ** | 118 µJ |
-| `v1.9` (RV32I) | 229 MHz | 0.115 mm² | **237** | **2,060** | 110 pJ | **107 µJ** |
+| `v1.9` (RV32I) | 229 MHz | 0.115 mm² | 237 | 2,060 | 110 pJ | 107 µJ |
+| `v1.91` (RV32I) | 240 MHz | 0.110 mm² | **248** | **2,260** | 99 pJ | **95 µJ** |
 | | | | | | | |
 | Ibex (RV32IMC, Zicsr) | 119 MHz | **0.138 mm²** | 296 | 2,140 | **77 pJ** | **31 µJ** |
-| `v1.9_zicsr_m` (RV32IM) | 225 MHz | 0.156 mm² | **509** | **3,260** | 125 pJ | 55 µJ |
+| `v1.9_zicsr_m` (RV32IM) | 225 MHz | 0.156 mm² | 509 | 3,260 | 125 pJ | 55 µJ |
+| `v1.91_zicsr_m` (RV32IM) | 234 MHz | 0.155 mm² | **530** | **3,420** | 112 pJ | 49 µJ |
 
-- MRV32 is the fastest and does the most per area. Ibex needs 44% less energy for the same work. Earlier estimates with assumed activity had put it at 36 µJ against 41.
+- MRV32 is the fastest and does the most per area. Ibex needs 37% less energy for the same work (44% less than v1.9). Earlier estimates with assumed activity had put Ibex at 36 µJ and v1.9 at 41.
 - A slower clock does not close the gap: built for 100 MHz, `v1.9_zicsr_m` still needs 52 µJ.
-- v1.9 needs 441,930 cycles (2.26 CoreMark/MHz), v1.8 394,950 (2.53), because multiplications take longer. v1.8 took 61 µJ, at 201 MHz and 0.191 mm².
+- v1.9 and v1.91 need 441,930 cycles (2.26 CoreMark/MHz), v1.8 394,950 (2.53), because multiplications take longer. v1.8 took 61 µJ, at 201 MHz and 0.191 mm².
 - PicoRV32 and Ibex use the settings of `compare.py`, with targets of 3 and 8 ns that they miss by 0.4 ns. A memory that answers PicoRV32 in one cycle has 3.4 ns for it; the others have 8 to 9 ns. With 2 cycles it would do about 68 CoreMark/s.
 - The parts of CoreMark are weighted as on MRV32. Memories are not included.
 
@@ -58,8 +60,9 @@ Where the energy goes, in pJ per cycle (average of the three parts; `v1.9_zicsr_
 |---|---|---|---|---|---|
 | Ibex | 15 | 44 | 18 | 77 | about 950 |
 | `v1.9_zicsr_m` | 46 | 44 | 30 | 120 | 1,941 |
+| `v1.91_zicsr_m`, built for 4 ns | 37 | 43 | 32 | 112 | 1,579 |
 
-The logic costs the same. The difference is the registers and their clock. In the plain core, 618 of the 1,401 flip-flops belong to the branch predictor: 464 in its table and 154 in predictions that travel with the instructions.
+The logic costs the same. The difference is the registers and their clock. In the plain core of v1.9, 618 of the 1,401 flip-flops belong to the branch predictor: 464 in its table and 154 in predictions that travel with the instructions. v1.91 follows from this comparison.
 
 ### Reference with v1.7
 

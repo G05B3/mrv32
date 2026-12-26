@@ -25,13 +25,11 @@ module mrv32_wb (
 
     // Decoded/latched control for this instruction
     input  logic        reg_wen_in,
-    input  logic        mem_ren_in,
 
     input  logic [4:0]  rd_addr_in,
 
-    // Latched data inputs
-    input  logic [31:0] alu_result_in,
-    input  logic [31:0] load_data_in,
+    // Result: load data or anything else, already chosen
+    input  logic [31:0] result_in,
 
     // Outputs to register file write port
     output logic        rf_wen,
@@ -46,20 +44,13 @@ module mrv32_wb (
   always_comb begin
     rf_wen      = 1'b0;
     rf_waddr    = rd_addr_in;
-    rf_wdata    = 32'd0;
+    rf_wdata    = result_in;
 
     instr_accept = 1'b0;
 
     if (wb_valid) begin
       // Commit this instruction (blocking core)
       instr_accept = 1'b1;
-
-      // Writeback mux
-      if (mem_ren_in) begin
-        rf_wdata = load_data_in;
-      end else begin
-        rf_wdata = alu_result_in;
-      end
 
       // Register write enable gating
       rf_wen = reg_wen_in && (rd_addr_in != 5'd0);
