@@ -26,7 +26,6 @@ make synth CORES=v1.6_zicsr_m PERIOD=4.5    # with extensions; before v1.6: v1.3
 make synth CORES=v1.7_cg PERIOD=4.0         # with clock gates (from v1.8 on always)
 make power CORES=v1.8 PERIOD=4.0            # energy per cycle while running parts of CoreMark (after make synth)
 make power CORES="v1.8 v1.9" PERIOD=4.0 PROG="matmul crc32"  # ... or any programs, or a suite: SUITE=benchmarks
-make synth CORES=v1.9_area PERIOD=10.0      # synthesised for area instead of speed, for slow clocks
 make synth CORES=cache_2k2w PERIOD=4.5      # a cache of the working copy on its own: 2 KB, 2 ways (dcache_2k2w: data cache, with prefetching)
 ```
 
@@ -105,6 +104,21 @@ Energy per cycle in pJ (4 ns target), without memories:
 | **v1.9_zicsr_m** | **112** | **123** | **140** | **116** |
 
 Asleep in `wfi`, v1.9 needs less than 0.1 pJ per cycle.
+
+## Slower clocks
+
+v1.9 laid out for other clocks, with energy measured as above. Always 1.8 V, and the same number of cycles:
+
+| Built for | RV32I: area | energy per CoreMark iteration | CoreMark/s | RV32IM + Zicsr: area | energy per iteration | CoreMark/s |
+|---|---|---|---|---|---|---|
+| 4 ns (reaches 229 and 225 MHz) | 0.115 mm² | 107 µJ | 236 | 0.156 mm² | 55 µJ | 509 |
+| 200 MHz | 0.109 mm² | 106 µJ | 207 | 0.147 mm² | 53 µJ | 453 |
+| 100 MHz | 0.106 mm² | 104 µJ | 103 | 0.143 mm² | 52 µJ | 226 |
+
+- Half the clock saves only 3 to 6% of the energy per task and 8% of the area. Working fast and then sleeping in `wfi` is about as good, and
+  finishes sooner. A lower voltage would change that, but was not measured.
+- The memory takes 2 cycles in all rows. At a slow clock, 1 cycle may be enough, which is worth 8 to 13% in CoreMark (measured with v1.7).
+- The area mode of the flow (`ABC_AREA=1`) is no help: at 100 MHz the cores came out 4 to 6% larger, with 6 to 10% more energy.
 
 ## Caches
 

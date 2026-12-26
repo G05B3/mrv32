@@ -116,8 +116,8 @@ def main():
     ap.add_argument("-c", "--core", action="append", required=True)
     ap.add_argument("targets", nargs="+")
     args = ap.parse_args()
-    # These only change the netlist, not the RTL
-    rtl = {c: c.removesuffix("_cg").removesuffix("_area") for c in args.core}
+    # _cg only changes the netlist of older cores, not their RTL
+    rtl = {c: c.removesuffix("_cg") for c in args.core}
     results = run_programs(args.targets, list(dict.fromkeys(rtl.values())))
     tables = {}
     for core in args.core:
