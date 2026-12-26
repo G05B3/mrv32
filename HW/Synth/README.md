@@ -105,6 +105,11 @@ Energy per cycle in pJ (4 ns target), without memories:
 
 Asleep in `wfi`, v1.9 needs less than 0.1 pJ per cycle.
 
+## Other cores
+
+`compare/compare.py layout ibex 8.0`, then `compare/compare.py power ibex 8.0` (or `picorv32`, 3.0) lays out Ibex or PicoRV32 with the same
+flow and measures their energy on the same programs. Results are in `SW/Programs/CoreMark/README.md`.
+
 ## Slower clocks
 
 v1.9 laid out for other clocks, with energy measured as above. Always 1.8 V, and the same number of cycles:
