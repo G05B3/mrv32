@@ -1,7 +1,7 @@
 #!/bin/sh
 # Checks a netlist against the RTL it came from: gatesim.sh CORE PERIOD_NS PROGRAM...
 # Needs run.sh to have been run for that core and period. Uses the routed netlist if there
-# is one, else the synthesised one, or the file NETLIST (power.sh writes the placed one to
+# is one, else the synthesised one, or the file NETLIST (power.py writes the placed one to
 # build/power/). PROGRAM is the name of a test that has been run before.
 # Slow (about 150 cycles per second), so use short programs. Each one stops at its
 # end or after MAX_CYCLES (default 1000), and must not show any difference by then.
@@ -15,13 +15,16 @@ image=${ORFS_IMAGE:-docker.io/openroad/orfs:26Q4-848-g6db6cc307}
 root=$(cd "$(dirname "$0")/../.." && pwd)
 out=$root/build/gatesim; mkdir -p "$out"
 base=${core%%_*} params=
-case $core in *b) base=${core%b} params=".ZICSR(0)" ;; *i) base=${core%i} params=".RV32M(0)" ;; esac
+case $core in v*[0-9]b) base=${core%b} params=".ZICSR(0)" ;; v*[0-9]i) base=${core%i} params=".RV32M(0)" ;; esac
 case ${core}_ in *_zicsr_*) params=".ZICSR(1)" ;; esac
 case ${core}_ in *_m_*) params="$params${params:+,}.RV32M(1)" ;; esac
 case ${core}_ in *_ff_*) params="$params${params:+,}.RF_LATCHES(0)" ;; esac
+case ${core}_ in *_fm_*) params="$params${params:+,}.FAST_MUL(1)" ;; esac
+case ${core}_ in *_nowfi_*) params="$params${params:+,}.WFI(0)" ;; esac
 [ -z "$params" ] || params="-DCORE_PARAMS=$params"
 dir=$root/HW/RTL; [ "$base" = work ] || dir=$dir/core_$base
 ready=; ! grep -q a_ready "$dir/mrv32_core.sv" || ready=-DHAS_READY
+! grep -q wfi_wait "$dir/mrv32_core.sv" || ready="$ready -DHAS_WAKE"
 
 results=$root/build/flow/$core-${period}ns/results/sky130hd/mrv32_$core/base
 netlist=$results/6_final.v

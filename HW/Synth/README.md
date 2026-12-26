@@ -25,6 +25,7 @@ make gatesim CORES=v1.3 PERIOD=5.0          # compare a netlist with its RTL (ru
 make synth CORES=v1.6_zicsr_m PERIOD=4.5    # with extensions; before v1.6: v1.31b is without Zicsr, v1.5i without M
 make synth CORES=v1.7_cg PERIOD=4.0         # with clock gates (from v1.8 on always)
 make power CORES=v1.8 PERIOD=4.0            # energy per cycle while running parts of CoreMark (after make synth)
+make power CORES="v1.8 v1.9" PERIOD=4.0 PROG="matmul crc32"  # ... or any programs, or a suite: SUITE=benchmarks
 make synth CORES=cache_2k2w PERIOD=4.5      # a cache of the working copy on its own: 2 KB, 2 ways (dcache_2k2w: data cache, with prefetching)
 ```
 
@@ -55,13 +56,15 @@ Memories are not included. Typical conditions (25 °C, 1.8 V), after placement a
 | v1.61_zicsr_m, v1.7_zicsr_m | 199 MHz | 0.240 mm² | 9.74x | 9.69x |
 | v1.8 (RV32I) | 229 MHz | 0.114 mm² | 6.69x | 7.66x |
 | v1.8_zicsr_m | 201 MHz | 0.191 mm² | 9.74x | 9.79x |
+| v1.9 (RV32I) | 229 MHz | 0.115 mm² | 6.69x | 7.66x |
+| v1.9_zicsr_m | 225 MHz | 0.156 mm² | 8.79x | 9.89x |
 
-All but v1.8 were laid out with the default clock tree of the flow. With the present settings (see *Clock network*) older versions
+All before v1.8 were laid out with the default clock tree of the flow. With the present settings (see *Clock network*) older versions
 come out 5 to 6% smaller.
 
 The speed-ups are averages (geometric means) over MRVBench, small sizes. Treat differences of about 5% as noise: v1.4b
 has less logic than v1.4 and still came out slower.
-Routing costs more speed: v1.3 ends up at 141 MHz, v1.31 at 192 MHz, v1.4 at 213 MHz, v1.5 at 208 MHz, v1.6 at 217 MHz and v1.8 at 213 MHz (see `HW/Phys/README.md`).
+Routing costs more speed: v1.3 ends up at 141 MHz, v1.31 at 192 MHz, v1.4 at 213 MHz, v1.5 at 208 MHz, v1.6 at 217 MHz, v1.8 and v1.9 at 213 MHz (see `HW/Phys/README.md`).
 
 What limits the clock:
 
@@ -79,8 +82,10 @@ What limits the clock:
 - **Groups:** by default the flow makes groups of one or two registers per branch of the clock tree, and copies every clock gate for
   each group (80 gates became 1,023). `CTS_CLUSTER_SIZE` and `CTS_CLUSTER_DIAMETER` in `config.mk` allow 50 registers within 400 µm.
 - **Clock gates:** inserted by Yosys (`INFER_CLKGATES`) from v1.8 on, and for older cores with `_cg` in the name.
-- **Energy:** `power.sh` simulates the placed netlist for 1000 cycles in each part of CoreMark (`SW/Programs/CoreMark/parts.c`) and lets
-  OpenROAD compute the power from the recorded signals. The estimate in the reports of the flow assumes an activity instead,
+- **Energy:** `power.py` simulates the placed netlist while it runs a program and lets OpenROAD compute the power from the recorded
+  signals. It takes any program or suite; by default the parts of CoreMark (`SW/Programs/CoreMark/parts.c`). Regions longer than 1300
+  cycles are recorded for 1000 cycles only (`LEN=5000` for more), which may not be typical for all of a program. It also gives the
+  energy for the whole region, to compare cores that need different numbers of cycles. All of MRVBench takes some time. The estimate in the reports of the flow assumes an activity instead,
   and is 25% too low for a core with clock gates.
 
 Energy per cycle in pJ (4 ns target), without memories:
@@ -90,11 +95,30 @@ Energy per cycle in pJ (4 ns target), without memories:
 | v1.7 (default clock tree) | 245 | 269 | 269 | 253 |
 | v1.7 | 182 | 206 | 206 | 190 |
 | v1.7_cg | 95 | 120 | 120 | 103 |
-| **v1.8** | **88** | **114** | **113** | **94** |
+| v1.8 | 88 | 114 | 113 | 94 |
 | v1.7_zicsr_m (default clock tree) | 326 | 360 | 358 | 335 |
 | v1.7_zicsr_m | 245 | 278 | 276 | 253 |
 | v1.7_zicsr_m_cg | 133 | 169 | 165 | 141 |
-| **v1.8_zicsr_m** | **133** | **167** | **164** | **138** |
+| v1.8_zicsr_m | 133 | 167 | 164 | 138 |
+| **v1.9** | **89** | **113** | **113** | **96** |
+| **v1.9_zicsr_m** | **112** | **123** | **140** | **116** |
+
+Asleep in `wfi`, v1.9 needs less than 0.1 pJ per cycle.
+
+## Slower clocks
+
+v1.9 laid out for other clocks, with energy measured as above. Always 1.8 V, and the same number of cycles:
+
+| Built for | RV32I: area | energy per CoreMark iteration | CoreMark/s | RV32IM + Zicsr: area | energy per iteration | CoreMark/s |
+|---|---|---|---|---|---|---|
+| 4 ns (reaches 229 and 225 MHz) | 0.115 mm² | 107 µJ | 236 | 0.156 mm² | 55 µJ | 509 |
+| 200 MHz | 0.109 mm² | 106 µJ | 207 | 0.147 mm² | 53 µJ | 453 |
+| 100 MHz | 0.106 mm² | 104 µJ | 103 | 0.143 mm² | 52 µJ | 226 |
+
+- Half the clock saves only 3 to 6% of the energy per task and 8% of the area. Working fast and then sleeping in `wfi` is about as good, and
+  finishes sooner. A lower voltage would change that, but was not measured.
+- The memory takes 2 cycles in all rows. At a slow clock, 1 cycle may be enough, which is worth 8 to 13% in CoreMark (measured with v1.7).
+- The area mode of the flow (`ABC_AREA=1`) is no help: at 100 MHz the cores came out 4 to 6% larger, with 6 to 10% more energy.
 
 ## Caches
 
@@ -141,7 +165,7 @@ for example, the upper bits of the counters never change. With ten random gates 
 - `report.py`: the `make timing` tables.
 - `report_paths.tcl`: prints the slowest paths of a design (OpenROAD script; needs `ODB` and `SDC`, optionally `SPEF`).
 - `gatesim.sh`, `gate_tb.sv`, `add_probes.py`: the netlist check. `NETLIST` selects another netlist, such as the placed one in `build/power/`.
-- `power.sh`, `power_tb.sv`, `power.tcl`: energy per cycle.
+- `power.py`, `power_tb.sv`, `power.tcl`: energy per cycle.
 - `cells_sky130.sv`: the clock gate and latch cells that replace two modules of the RTL. `clock_gates.v`: models of the clock gates for simulation.
 
 The RTL uses some signals before declaring them, and `mrv32_lsu.sv` has no package import of its own. Icarus accepts this, while the

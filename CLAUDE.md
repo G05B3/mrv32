@@ -10,7 +10,7 @@ The Roadmap and Long-Term Goals in `README.md` are loose ideas, not decisions. D
 ## Layout
 
 - `HW/RTL/*.sv`: the **working copy** of the core; edit here.
-- `HW/RTL/core_v1.0/`, `core_v1.1/`, `core_v1.2/`, `core_v1.3/`, `core_v1.31/`, `core_v1.4/`, `core_v1.5/`, `core_v1.6/`, `core_v1.61/`, `core_v1.7/`, `core_v1.8/`: frozen snapshots for comparison; don't edit. New RTL features become a new `core_v<version>` snapshot with a section in `HW/RTL/README.md`.
+- `HW/RTL/core_v1.0/`, `core_v1.1/`, `core_v1.2/`, `core_v1.3/`, `core_v1.31/`, `core_v1.4/`, `core_v1.5/`, `core_v1.6/`, `core_v1.61/`, `core_v1.7/`, `core_v1.8/`, `core_v1.9/`: frozen snapshots for comparison; don't edit. New RTL features become a new `core_v<version>` snapshot with a section in `HW/RTL/README.md`.
 - `HW/RTL/mem_dual_port.sv`, `peripherals.sv`: simulation memory (2-cycle reads) and UART/TOHOST model, shared by all core versions.
 - `HW/RTL/mem_slow.sv`: same ports as `mem_dual_port.sv`, but one shared memory that serves one request at a time (`--slow-memory [N]`, 10 cycles each by default). Measure memory work on both.
 - `HW/RTL/mem_random.sv`: random delays (`--random-memory`), to find bugs that fixed timing hides.
@@ -37,10 +37,11 @@ The Roadmap and Long-Term Goals in `README.md` are loose ideas, not decisions. D
 - v1.61: a taken branch over exactly one instruction drops it in EX (`drop`) instead of flushing (parameter `SKIP`). Nothing may take effect before MEM, or this breaks.
 - v1.7 changes only the cache: a write buffer (`WRITE_BUFFER`) and next-line prefetching (`PREFETCH`, set by the testbench for the data cache only). The memory is behind the cache until `dirty` is low. The memory port has burst writes (`m_write`, `m_last`).
 - v1.8: same cycles, less area and energy. Synthesis inserts clock gates (older cores: `_cg` in the name), and the register file is made of latches (`RF_LATCHES`, `v1.8_ff` for flip-flops). They open in the first half of WB, so the write enable comes one stage early. `mrv32_clock_gate.sv` and `mrv32_latch.sv` are replaced by library cells in synthesis (`HW/Synth/cells_sky130.sv`).
+- v1.9: `mrv32_muldiv.sv` multiplies 8 bits per cycle (6 cycles, stalls in MEM like a division); `FAST_MUL` (`_fm`) keeps the old multiplier. `wfi` waits in MEM for the input `wake` and stops the clock of the whole core (`clk_run`) once no memory answer is on its way (`WFI`, `_nowfi` without). Use `clk_run` for everything in the core. The runner gives Spike a no-op for `wfi`, since it would sleep forever.
 - Up to v1.5 the LSU is blocking: loads stall the pipeline until the data arrives. From v1.3 on, requests are sent in the first MEM cycle and stores do not stall.
 - v1.3 fetch: a flush empties the buffer and refetches in the same cycle, dropping stale responses. JAL and backward branches are predicted taken in ID (`predict`); MEM fixes mispredictions (`redirect`). Up to v1.2, wrong-path entries drained one by one.
 - Bubbles must be real NOPs: the hazard logic uses the decoded fields without checking the valid bit.
-- Memory map: 1 MiB RAM at `0x00000000` (reset PC is 0); UART TX `0x10000000`; TOHOST `0x10000010` (a word write ends the simulation with that exit code). The source of truth is `SW/Link/memmap.mk`, but the RTL repeats the values in `mrv32_pkg.sv`, `mrv32_core.sv` and `peripherals.sv`.
+- Memory map: 1 MiB RAM at `0x00000000` (reset PC is 0); UART TX `0x10000000`; TOHOST `0x10000010` (a word write ends the simulation with that exit code); simulation timer for `wake` `0x10000040`. The source of truth is `SW/Link/memmap.mk`, but the RTL repeats the values in `mrv32_pkg.sv`, `mrv32_core.sv` and `peripherals.sv`.
 
 ## Tools
 
@@ -63,7 +64,7 @@ make test SUITE=benchmarks                   # metric tables: speed-ups, instruc
 make test SUITE=benchmarks_large             # larger inputs, several minutes, not part of `all`
 make test SUITE=coremark                     # CoreMark/MHz of the plain core and with M, several minutes
 make synth CORES=v1.3 PERIOD=5.0             # clock and area estimate, 2-4 min per core; `make timing` for the table
-make power CORES=v1.8 PERIOD=4.0             # energy per cycle on parts of CoreMark, after make synth
+make power CORES=v1.8 PERIOD=4.0             # energy per cycle on parts of CoreMark, after make synth. Also PROG="matmul crc32" or SUITE=benchmarks
 make pnr CORES=v1.3 PERIOD=6.5               # full layout, about 30 min
 ```
 

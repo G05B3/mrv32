@@ -23,5 +23,9 @@ export INFER_CLKGATES = $(CLOCK_GATES)
 export CTS_CLUSTER_SIZE     ?= 50
 export CTS_CLUSTER_DIAMETER ?= 400
 
+# Signals must stay stable this much longer (ns) than needed after a clock edge. Without it, routing
+# used up what little was left, and a slower clock does not help against that
+export HOLD_SLACK_MARGIN ?= 0.05
+
 export CORE_UTILIZATION       = 45
 export PLACE_DENSITY_LB_ADDON = 0.2

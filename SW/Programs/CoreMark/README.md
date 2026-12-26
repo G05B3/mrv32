@@ -34,19 +34,21 @@ Unlike MRVBench, CoreMark does not fit into a 2 KB instruction cache: 10 misses 
 
 ## Compared with other cores
 
-### v1.8
+### v1.9
 
-All four with clock gates and the clock tree settings of `HW/Synth/config.mk`, after placement and clock tree. Cycles and memories as in the reference below (1 cycle for PicoRV32 and Ibex, 2 cycles for MRV32).
+All with clock gates and the clock tree settings of `HW/Synth/config.mk`, after placement and clock tree. Cycles and memories as in the reference below (1 cycle for PicoRV32 and Ibex, 2 cycles for MRV32).
 
 | | Clock | Area | CoreMark/s | per mm² | Energy per iteration, activity assumed | measured |
 |---|---|---|---|---|---|---|
 | PicoRV32 (RV32I) | 250 MHz | 0.065 mm² | 72 | 1,120 | 64 µJ | – |
 | `v1.8` (RV32I) | 229 MHz | 0.114 mm² | 235 | 2,060 | 75 µJ | 107 µJ |
 | Ibex (RV32IMC, Zicsr) | 112 MHz | 0.135 mm² | 278 | 2,060 | **36 µJ** | – |
-| `v1.8_zicsr_m` (RV32IM) | 201 MHz | 0.191 mm² | **508** | **2,660** | 52 µJ | 61 µJ |
+| `v1.8_zicsr_m` (RV32IM) | 201 MHz | 0.191 mm² | 508 | 2,660 | 52 µJ | 61 µJ |
+| `v1.9_zicsr_m` (RV32IM) | 225 MHz | 0.156 mm² | **509** | **3,250** | 41 µJ | 55 µJ |
 
-- v1.8 is the fastest and does the most per area. Ibex most likely still needs less energy.
-- Only MRV32 was measured with real activity (`HW/Synth/power.sh`). The assumed activity is only good for a rough comparison: it is too low for MRV32 by 15 to 30%, and may be wrong by another amount for the others.
+- v1.9 needs 441,930 cycles (2.26 CoreMark/MHz), v1.8 394,950 (2.53), because multiplications take longer. The plain core is the same in both, apart from the sleep.
+- MRV32 is the fastest and does the most per area. Ibex probably still needs slightly less energy.
+- Only MRV32 was measured with real activity (`HW/Synth/power.py`). The assumed activity is only good for a rough comparison: it is too low for MRV32 by 15 to 30%, and may be wrong by another amount for the others.
 - Ibex still misses its layout target of 6 ns, so its clock may be better than shown.
 
 ### Reference with v1.7

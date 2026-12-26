@@ -60,7 +60,8 @@ module mrv32_fetch #(
     output logic [31:0]           instr,
     output logic [31:0]           pc,
     output pred_t                 pred,
-    output logic                  instr_valid
+    output logic                  instr_valid,
+    output logic                  idle         // buffer full and no answer on its way: the clock may stop
 );
     localparam integer PW = $clog2(DEPTH);
 
@@ -89,6 +90,7 @@ module mrv32_fetch #(
     assign a_valid  = rst_n && (flush || (used < DEPTH));
     assign accepted = a_valid && a_ready;
     assign a_addr   = req_addr[ADDR_WIDTH-1:0];
+    assign idle     = (used == DEPTH) && (inflight == 0);
     assign a_wdata  = 32'd0;
     assign a_wstrb  = WSTRB_NONE;
 

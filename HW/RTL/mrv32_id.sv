@@ -25,7 +25,8 @@
 
 module mrv32_decode #(
     parameter bit ZICSR = 1'b1,  // 0: SYSTEM instructions are unsupported
-    parameter bit RV32M = 1'b1   // 0: multiplications and divisions are unsupported
+    parameter bit RV32M = 1'b1,  // 0: multiplications and divisions are unsupported
+    parameter bit WFI = 1'b1     // 0: wfi is a no-op with Zicsr, and unsupported without
 ) (
     input  logic [31:0] instr,
     output logic [4:0]  rs1_addr,
@@ -259,7 +260,9 @@ module mrv32_decode #(
 
         OPCODE_SYSTEM: begin
             alusrc = 1'b1; // rs2 is never used
-            if (!ZICSR) begin
+            if (WFI && instr == 32'h10500073) begin
+                sys_op = SYS_WFI;
+            end else if (!ZICSR) begin
                 unsupported_instr = 1'b1;
             end else if (funct3 == 3'b000) begin
                 case (instr)

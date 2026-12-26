@@ -23,6 +23,7 @@ HW/
     ├── core_v1.61/
     ├── core_v1.7/
     ├── core_v1.8/
+    ├── core_v1.9/
     └── <current RTL sources>
 ```
 
@@ -616,7 +617,7 @@ A latch with a reset is a third smaller than a flip-flop with a reset. In `mrv32
 
 ### Results
 
-After placement and clock tree, 4 ns target. The energy is measured on the parts of CoreMark (`HW/Synth/power.sh`), without memories:
+After placement and clock tree, 4 ns target. The energy is measured on the parts of CoreMark (`HW/Synth/power.py`), without memories:
 
 | | RV32I: clock | area | energy per iteration | RV32IM + Zicsr: clock | area | energy per iteration |
 |---|---|---|---|---|---|---|
@@ -629,6 +630,61 @@ After placement and clock tree, 4 ns target. The energy is measured on the parts
 - The slowest path of the plain core is the same kind with and without latches; the differences in clock are noise.
 - Routed, the plain core reaches 213 MHz with 0.110 mm² (v1.6: 217 MHz, 0.144 mm²), see `HW/Phys/README.md`.
 - Waiting for a flag in a loop still takes 94 pJ per cycle, almost as much as working (88 to 114 pJ).
+
+---
+
+## v1.9 — Small Multiplier and Sleep
+
+MRV32 is meant to control other hardware, such as an accelerator that does the heavy arithmetic. Two changes fit that: multiplications no longer need the largest block of the core, and the core sleeps while it waits.
+
+### Small multiplier
+
+Up to v1.8, the multiplier added all 32 rows at once and accepted a new multiplication every cycle. `mrv32_muldiv.sv` handles 8 bits of the second operand per cycle, and shares its registers with the divider:
+
+- Every multiplication takes 6 cycles in MEM, whatever the operands are, and stalls the pipeline like a division.
+- A step is split over two cycles: 8 rows are reduced to 2 and stored, then added to the rest. In one cycle (5 per multiplication), the core with M and Zicsr only reached 174 MHz.
+- `FAST_MUL = 1` (`v1.9_m_fm`) still uses the large one.
+
+### Sleep (`WFI`, on by default)
+
+`wfi` waits until the input `wake` is high. Meanwhile the clock of the whole core stands still, including its clock tree.
+
+- `wfi` waits in MEM. The clock stops once all older instructions have finished and fetch has filled its buffer. An answer of the memory would be lost otherwise.
+- **`wake` must stay high until the program has seen the reason.** A short pulse just before the `wfi` would be missed. A device should offer a "done" signal that stays on until it is cleared:
+
+```c
+while (!done()) __asm__ volatile("wfi");
+```
+
+- `wake` must be in step with `clk`. It does not cause a trap: the program continues after the `wfi`.
+- `mcycle` does not count while the clock stands still.
+- `WFI = 0` (`v1.9_nowfi`) leaves it out. `wfi` is then a no-op with Zicsr and unsupported without.
+- In simulation, a write of N to `0x10000040` keeps `wake` low for N cycles, like a device that works on its own.
+
+### Results
+
+After placement and clock tree, 4 ns target:
+
+| | v1.8 | v1.9 |
+|---|---|---|
+| RV32I: clock, area | 229 MHz, 0.114 mm² | 229 MHz, 0.115 mm² |
+| RV32IM + Zicsr: clock, area | 201 MHz, 0.191 mm² | **225 MHz, 0.156 mm²** |
+| RV32IM + Zicsr: CoreMark/MHz | 2.53 | 2.26 |
+| RV32IM + Zicsr: CoreMark/s | 508 | 509 |
+| RV32IM + Zicsr: energy per iteration | 61 µJ | **55 µJ** |
+| RV32IM + Zicsr: CoreMark/s per mm² | 2,660 | **3,250** |
+| Energy per cycle asleep | – | below 0.1 pJ |
+
+Energy of RV32IM + Zicsr for the parts of CoreMark:
+
+| | v1.8 | v1.9 |
+|---|---|---|
+| Lists (with some of the other two) | 42.4 µJ | 41.0 µJ |
+| Matrices | **3.6 µJ** | 4.1 µJ |
+| State machine | 5.8 µJ | **5.0 µJ** |
+
+- Cycles are the same as for v1.8 without multiplications. The matrix part takes 1.54x as many.
+- The plain core only gains the sleep.
 
 ---
 

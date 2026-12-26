@@ -86,7 +86,8 @@ package mrv32_pkg;
       SYS_CSRRC  = 3'd3,
       SYS_ECALL  = 3'd4,
       SYS_EBREAK = 3'd5,
-      SYS_MRET   = 3'd6;
+      SYS_MRET   = 3'd6,
+      SYS_WFI    = 3'd7;
 
   // ----------------------------
   // CSR addresses

@@ -17,6 +17,7 @@
 #   make pnr CORES=v1.3 PERIOD=6.5    full place and route, down to the GDS layout
 #   make gatesim CORES=v1.3 PERIOD=5.0  compare the netlist with the RTL on random programs
 #   make power CORES=v1.8 PERIOD=4.0  energy per cycle on parts of CoreMark; after make synth
+#                                     ... of any program or suite: PROG="matmul crc32", SUITE=benchmarks
 #   make timing [BENCH=<report.json>] summarise clock, area and, with a benchmark report, real speed
 #   make clean                         delete build/
 
@@ -80,7 +81,7 @@ wave: $(if $(SPIKE),,$(if $(filter iss,$(REF)),,spike))
 PERIOD ?= 5.0
 BENCH  ?=
 FLOW_CORES := $(or $(CORES),work)
-GATE_TESTS := $(foreach n,1 2 3 4 5,random_$(n)_300 random_csr_$(n)_300 random_m_$(n)_300)
+GATE_TESTS := $(foreach n,1 2 3 4 5,random_$(n)_300 random_csr_$(n)_300 random_m_$(n)_300 random_wfi_$(n)_300)
 
 synth:
 	set -e; $(foreach c,$(FLOW_CORES),HW/Synth/run.sh $(c) cts $(PERIOD);) python3 HW/Synth/report.py
@@ -92,10 +93,10 @@ pnr:
 gatesim:
 	set -e; $(foreach c,$(FLOW_CORES),HW/Synth/gatesim.sh $(c) $(PERIOD) $(GATE_TESTS);)
 
-# The programs are compiled and checked by the suite first. A core ending in _cg has the same RTL as without
-power: coremark $(if $(SPIKE),,spike)
-	$(RUN) power $(foreach c,$(FLOW_CORES),-c $(c:_cg=))
-	set -e; $(foreach c,$(FLOW_CORES),HW/Synth/power.sh $(c) $(PERIOD);)
+# Of the parts of CoreMark, or of PROG="matmul crc32", or of a suite: SUITE=benchmarks
+POWER_TARGETS := $(or $(PROG),$(if $(filter command line,$(origin SUITE)),$(SUITE),power))
+power: $(if $(filter power coremark,$(POWER_TARGETS)),coremark) $(if $(SPIKE),,spike)
+	HW/Synth/power.py -p $(PERIOD) $(if $(LEN),-l $(LEN)) $(foreach c,$(FLOW_CORES),-c $(c)) $(POWER_TARGETS)
 
 timing:
 	python3 HW/Synth/report.py $(BENCH)
