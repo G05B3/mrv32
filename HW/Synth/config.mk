@@ -5,6 +5,9 @@ export DESIGN_NAME     = mrv32_core
 export DESIGN_NICKNAME = mrv32_$(CORE)
 
 export VERILOG_FILES      = $(filter-out %/mrv32_cache.sv %/mrv32_cache_ram.sv,$(sort $(wildcard $(CORE_DIR)/mrv32_*.sv)))
+ifneq ($(wildcard $(CORE_DIR)/mrv32_clock_gate.sv),)
+export VERILOG_FILES     := $(filter-out %/mrv32_clock_gate.sv %/mrv32_latch.sv,$(VERILOG_FILES)) /mrv32/HW/Synth/cells_sky130.sv
+endif
 export SYNTH_HDL_FRONTEND = slang
 # The RTL declares some signals after their first use, and mrv32_lsu.sv relies on the
 # package import of another file. Icarus accepts both; slang needs these options.

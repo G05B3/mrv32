@@ -18,6 +18,7 @@ base=${core%%_*} params=
 case $core in *b) base=${core%b} params=".ZICSR(0)" ;; *i) base=${core%i} params=".RV32M(0)" ;; esac
 case ${core}_ in *_zicsr_*) params=".ZICSR(1)" ;; esac
 case ${core}_ in *_m_*) params="$params${params:+,}.RV32M(1)" ;; esac
+case ${core}_ in *_lrf_*) params="$params${params:+,}.RF_LATCHES(1)" ;; esac
 [ -z "$params" ] || params="-DCORE_PARAMS=$params"
 dir=$root/HW/RTL; [ "$base" = work ] || dir=$dir/core_$base
 ready=; ! grep -q a_ready "$dir/mrv32_core.sv" || ready=-DHAS_READY

@@ -3,6 +3,7 @@
 #   CORE    v1.0, v1.1, ... or work (the working copy). From v1.6 on, _zicsr and _m add
 #           extensions (v1.6_m, work_zicsr_m). Before, a final b (v1.31b) means without
 #           Zicsr and a final i (v1.5i) without M
+#           _lrf makes the registers of latches (before _cg)
 #           _cg at the end (v1.7_cg, work_zicsr_m_cg) lets the tool insert clock gates
 #           cache_2k2w is an instruction cache of the working copy on its own: 2 KB, 2 ways.
 #           dcache_2k2w is a data cache: with prefetching
@@ -19,6 +20,7 @@ case ${core}_ in *_zicsr_*) params="ZICSR 1" ;; esac
 case ${core}_ in *_m_*) params="$params RV32M 1" ;; esac
 dir=HW/RTL config=config.mk sram=
 requests=0.8 gates=0
+case ${core}_ in *_lrf_*) params="$params RF_LATCHES 1" ;; esac
 case $core in *_cg) gates=1 ;; esac
 case $core in cache_*|dcache_*)
     size=${core#*cache_} ways=${core%w}
