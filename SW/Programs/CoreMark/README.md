@@ -12,6 +12,8 @@ Every instruction is compared with Spike, and the program ends with exit code 0 
 
 `coremark` is compiled with `-O2`, `coremark_o3` with the options behind the published scores of Ibex.
 
+`parts.c` runs one part of CoreMark at a time (lists, matrices, state machine), or a loop that waits for a flag. `make power` uses it to measure energy.
+
 ## Results
 
 v1.7, GCC 13.2, `coremark_o3`, one iteration. The core of v1.7 is the same as that of v1.61.
@@ -32,7 +34,24 @@ Unlike MRVBench, CoreMark does not fit into a 2 KB instruction cache: 10 misses 
 
 ## Compared with other cores
 
-An initial reference for future versions, measured in December 2026 with v1.7. All cores run `coremark_o3`: PicoRV32 and the plain core as RV32I, Ibex and the core with M as RV32IM, so compare within these pairs. PicoRV32 and Ibex come with OpenROAD-flow-scripts, which also made the layouts, with the constraints of `HW/Synth` (SKY130, after placement and clock tree). v1.7 has the same core as v1.61, whose layouts are used here.
+### v1.8
+
+All four with clock gates and the clock tree settings of `HW/Synth/config.mk`, after placement and clock tree. Cycles and memories as in the reference below (1 cycle for PicoRV32 and Ibex, 2 cycles for MRV32).
+
+| | Clock | Area | CoreMark/s | per mm² | Energy per iteration, activity assumed | measured |
+|---|---|---|---|---|---|---|
+| PicoRV32 (RV32I) | 250 MHz | 0.065 mm² | 72 | 1,120 | 64 µJ | – |
+| `v1.8` (RV32I) | 229 MHz | 0.114 mm² | 235 | 2,060 | 75 µJ | 107 µJ |
+| Ibex (RV32IMC, Zicsr) | 112 MHz | 0.135 mm² | 278 | 2,060 | **36 µJ** | – |
+| `v1.8_zicsr_m` (RV32IM) | 201 MHz | 0.191 mm² | **508** | **2,660** | 52 µJ | 61 µJ |
+
+- v1.8 is the fastest and does the most per area. Ibex most likely still needs less energy.
+- Only MRV32 was measured with real activity (`HW/Synth/power.sh`). The assumed activity is only good for a rough comparison: it is too low for MRV32 by 15 to 30%, and may be wrong by another amount for the others.
+- Ibex still misses its layout target of 6 ns, so its clock may be better than shown.
+
+### Reference with v1.7
+
+An initial reference for future versions, measured in December 2026 with v1.7, without clock gates and with the default clock tree. All cores run `coremark_o3`: PicoRV32 and the plain core as RV32I, Ibex and the core with M as RV32IM, so compare within these pairs. PicoRV32 and Ibex come with OpenROAD-flow-scripts, which also made the layouts, with the constraints of `HW/Synth` (SKY130, after placement and clock tree). v1.7 has the same core as v1.61, whose layouts are used here (repeated later with the final RTL: 233 MHz and 0.148 mm², 199 MHz and 0.240 mm²).
 
 | | Clock | Area | Layout target | Energy per cycle |
 |---|---|---|---|---|
@@ -41,7 +60,7 @@ An initial reference for future versions, measured in December 2026 with v1.7. A
 | Ibex (RV32IMC, Zicsr) | 109 MHz | 0.163 mm² | 6 ns, missed by 3.2 ns | 251 pJ |
 | `v1.7_zicsr_m` (RV32IM) | 195 MHz | 0.236 mm² | 4 ns | 321 pJ |
 
-### CoreMark/MHz with the same memory
+#### CoreMark/MHz with the same memory
 
 | | 1 cycle | 2 cycles |
 |---|---|---|
@@ -50,7 +69,7 @@ An initial reference for future versions, measured in December 2026 with v1.7. A
 | Ibex | 2.48 | 1.82 |
 | `v1.7_zicsr_m` | 2.86 | 2.53 |
 
-### Fast memory, as on the same chip
+#### Fast memory, as on the same chip
 
 1 cycle for PicoRV32 (4 ns) and Ibex (9 ns), 2 cycles for MRV32 (9 and 10 ns).
 
@@ -61,7 +80,7 @@ An initial reference for future versions, measured in December 2026 with v1.7. A
 | Ibex | 270 | 1,660 | **101 µJ** |
 | `v1.7_zicsr_m` | **494** | **2,090** | 127 µJ |
 
-### Slow memory, as in a separate chip
+#### Slow memory, as in a separate chip
 
 One memory for instructions and data that takes about 51 ns per request (`mem_slow.sv`), and serves one at a time. Areas include the caches, but not the memory.
 
@@ -76,7 +95,7 @@ One memory for instructions and data that takes about 51 ns per request (`mem_sl
 
 MRV32 is worth its area when the memory can keep up: next to fast memory, or with caches. Without either, it mostly waits, and a smaller core does more per mm². The caches only pay off together with M.
 
-### How exact this is
+#### How exact this is
 
 - Ibex publishes 2.47 CoreMark/MHz for its `small` configuration, so the measurement agrees with its authors.
 - PicoRV32 and Ibex were converted to C++ with Yosys (CXXRTL) to run them. The same conversion of MRV32 takes exactly as many cycles as the normal simulation, also with the slow memory. Ibex's clock gate for sleeping was left out; CoreMark never sleeps.

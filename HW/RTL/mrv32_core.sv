@@ -1,5 +1,5 @@
 //==============================================================================
-// Module: mrv32_core v1.61
+// Module: mrv32_core v1.8
 //------------------------------------------------------------------------------
 // Description:
 //   In-order pipelined RV32I core. Zicsr with machine-mode traps, and M, are options.
@@ -35,9 +35,11 @@
 //     instead of refetching, and is not predicted
 //   - FETCH_DEPTH: instructions the fetch unit can buffer, a power of two. 4 is enough for
 //     memory latencies up to 3 cycles
+//   - RF_LATCHES = 1 (default) makes the register file of latches, which are smaller than
+//     flip-flops. 0 is for FPGAs, which have no use for that
 //
 // Author: Martim Bento
-// Date  : 25/12/2026
+// Date  : 26/12/2026
 //==============================================================================
 
 import mrv32_pkg::*;
@@ -50,6 +52,7 @@ module mrv32_core #(
     parameter bit STATIC_PREDICT = 1'b0,
     parameter bit SKIP = 1'b1,
     parameter integer FETCH_DEPTH = 4,
+    parameter bit RF_LATCHES = 1'b1,
     parameter logic [31:0] PERIPH_BASE = 32'h10000000,
     parameter logic [31:0] PERIPH_END = 32'h10001000
 ) (
@@ -254,8 +257,14 @@ logic skip_mem; // the branch in MEM jumps over one instruction (see "Conditiona
 assign late_ex = mem_ren_ex | (sys_op_ex != SYS_NONE) | (md_op_ex != MD_NONE) |
                  skip_mem;           // the instruction in EX may still be dropped
 
-mrv32_regfile mrv_rf(.clk(clk), .rst_n(rst_n), .rs1_addr(rs1_addr), .rs2_addr(rs2_addr), .rd_addr(rf_waddr),
+if (RF_LATCHES) begin : gen_rf_latch
+    mrv32_regfile_latch rf(.clk(clk), .rst_n(rst_n), .rs1_addr(rs1_addr), .rs2_addr(rs2_addr),
+                    .next_wen(mw_valid[LOAD_STAGES] & mw_reg_wen[LOAD_STAGES] & !load_wait), .next_addr(mw_rd[LOAD_STAGES]),
+                    .rd_data(rf_wdata), .rs1_data(rs1_data), .rs2_data(rs2_data));
+end else begin : gen_rf
+    mrv32_regfile mrv_rf(.clk(clk), .rst_n(rst_n), .rs1_addr(rs1_addr), .rs2_addr(rs2_addr), .rd_addr(rf_waddr),
                     .rd_data(rf_wdata), .reg_wen(rf_wen), .rs1_data(rs1_data), .rs2_data(rs2_data));
+end
 
 // Stages between MEM and WB: 1 follows MEM, LOAD_STAGES comes before WB
 logic [LOAD_STAGES:1]       mw_valid, mw_illegal, mw_reg_wen;

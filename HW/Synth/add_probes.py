@@ -3,7 +3,7 @@
 
 usage: add_probes.py NETLIST OUT_NETLIST OUT_INCLUDE
 
-Synthesis names each flip-flop after its RTL register, e.g. `fetch.buffer[3][19]$_DFFE_PP_`.
+Synthesis names each flip-flop and latch after its RTL register, e.g. `fetch.buffer[3][19]$_DFFE_PP_`.
 The netlist gets an output `probe` with one bit per register, and the include file lists the
 same bits of the RTL. State machines are left out, because synthesis re-encodes them.
 """
@@ -12,13 +12,13 @@ import re, sys
 netlist, out, include = sys.argv[1:]
 text = open(netlist).read()
 rtl, gates = [], []
-for name, pins in re.findall(r"^\s*sky130_fd_sc_hd__\w*df\w+\s+\\(\S+)\s*\((.*?)\);", text, re.M | re.S):
+for name, pins in re.findall(r"^\s*sky130_fd_sc_hd__(?:\w*df|dlrt|dlxt)\w+\s+\\(\S+)\s*\((.*?)\);", text, re.M | re.S):
     name = name.split("$")[0]
     if re.search(r"\bstate(\[\d+\])?$", name):
         continue
-    if m := re.fullmatch(r"mrv_rf\.registers\[(\d+)\]", name):  # declared as [0:30], so entry 0 is on top
-        n = int(m[1])
-        name = f"mrv_rf.registers[{30 - n // 32}][{n % 32}]"
+    if m := re.fullmatch(r"((?:gen_rf\.)?mrv_rf)\.registers\[(\d+)\]", name):  # declared as [0:30], so entry 0 is on top
+        n = int(m[2])
+        name = f"{m[1]}.registers[{30 - n // 32}][{n % 32}]"
     elif m := re.fullmatch(r"(fetch\.(?:wantq|readyq))\[(\d)\]", name):  # declared as [0:7], same thing
         name = f"{m[1]}[{7 - int(m[2])}]"
     elif m := re.fullmatch(r"(fetch\.btb\.gen_table\.targets\[\d+\])\[(\d+)\]", name):  # declared as [..:2], named from 0
@@ -28,6 +28,8 @@ for name, pins in re.findall(r"^\s*sky130_fd_sc_hd__\w*df\w+\s+\\(\S+)\s*\((.*?)
     elif m := re.fullmatch(r"(mw_result|mw_pc|mw_rd|mw_size)\[(\d+)\]", name):  # one entry per stage from M1 on, numbered in one go
         width = {"mw_rd": 5, "mw_size": 4}.get(m[1], 32)
         name = f"{m[1]}[{int(m[2]) // width + 1}][{int(m[2]) % width}]"
+    elif m := re.fullmatch(r"gen_rf_latch\.rf\.gen_reg\[(\d+)\]\.bits\.gen_bit\[(\d+)\]\.latch", name):  # library cells
+        name = f"gen_rf_latch.rf.registers[{m[1]}][{m[2]}]"
     rtl.append("rtl." + name)
     gates.append(re.search(r"\.Q\s*\((.*?)\)\s*(?:,|$)", pins, re.S)[1].strip() + " ")
 

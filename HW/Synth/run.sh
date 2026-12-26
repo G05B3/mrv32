@@ -3,6 +3,8 @@
 #   CORE    v1.0, v1.1, ... or work (the working copy). From v1.6 on, _zicsr and _m add
 #           extensions (v1.6_m, work_zicsr_m). Before, a final b (v1.31b) means without
 #           Zicsr and a final i (v1.5i) without M
+#           _ff makes the register file of flip-flops instead of latches (v1.8 on)
+#           The tool inserts clock gates from v1.8 on. Before, _cg at the end asks for them (v1.7_cg)
 #           cache_2k2w is an instruction cache of the working copy on its own: 2 KB, 2 ways.
 #           dcache_2k2w is a data cache: with prefetching
 #   TARGET  a target of the flow: synth, floorplan, place, cts, route, finish
@@ -17,7 +19,9 @@ case $core in *b) base=${core%b} params="ZICSR 0" ;; *i) base=${core%i} params="
 case ${core}_ in *_zicsr_*) params="ZICSR 1" ;; esac
 case ${core}_ in *_m_*) params="$params RV32M 1" ;; esac
 dir=HW/RTL config=config.mk sram=
-requests=0.8
+requests=0.8 gates=0
+case ${core}_ in *_ff_*) params="$params RF_LATCHES 0" ;; esac
+case $core in *_cg) gates=1 ;; esac
 case $core in cache_*|dcache_*)
     size=${core#*cache_} ways=${core%w}
     ways=${ways##*k} size=${size%%k*} base=work config=cache.mk
@@ -28,10 +32,12 @@ case $core in cache_*|dcache_*)
 esac
 [ "$base" = work ] || dir=HW/RTL/core_$base
 [ -f "$root/$dir/mrv32_core.sv" ] || { echo "error: no core '$core'" >&2; exit 1; }
+# v1.8 and later are made for clock gates
+[ ! -f "$root/$dir/mrv32_clock_gate.sv" ] || [ "$config" != config.mk ] || gates=1
 out=build/flow/$core-${period}ns
 mkdir -p "$root/$out"
 
 exec "${CONTAINER:-podman}" run --rm -v "$root:/mrv32" -w /OpenROAD-flow-scripts/flow \
-    -e CORE="$core" -e CORE_DIR="/mrv32/$dir" -e CLK_PERIOD="$period" -e CORE_PARAMS="$params" -e SRAM="$sram" -e REQUESTS="$requests" -e WORK_HOME="/mrv32/$out" \
+    -e CORE="$core" -e CORE_DIR="/mrv32/$dir" -e CLK_PERIOD="$period" -e CORE_PARAMS="$params" -e SRAM="$sram" -e REQUESTS="$requests" -e CLOCK_GATES="$gates" -e WORK_HOME="/mrv32/$out" \
     -e NUM_CORES="${JOBS:-2}" "$image" \
     bash -c 'source ../env.sh && make DESIGN_CONFIG=/mrv32/HW/Synth/'$config' "$@"' _ $target
