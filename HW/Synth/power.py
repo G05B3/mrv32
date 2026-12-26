@@ -42,6 +42,22 @@ def run_programs(targets, cores):
     return [x for x in results if x["status"] == "PASS"]
 
 
+def write_models(work):
+    """Writes work/cells.v, a model of every cell in work/netlist.v, and returns the netlist."""
+    # Registers start with random values, as on a real chip. The library has no function for
+    # clock gates (a latch and an AND) and for cells without logic.
+    netlist = (work / "netlist.v").read_text()
+    models = (ROOT / "build/power/cells.v").read_text().replace("  reg IQ;", "  reg IQ; initial IQ = $random;")
+    models = re.sub(r"^module sky130_fd_sc_hd__dlclkp_\d\b.*?^endmodule\n", "", models, flags=re.M | re.S)
+    models += (ROOT / "HW/Synth/clock_gates.v").read_text()
+    for name in sorted(set(re.findall(r"\bsky130_fd_sc_hd__\w+", netlist)) - set(re.findall(r"^module (\w+)", models, re.M))):
+        if "tapvpwrvgnd" not in name:
+            sys.exit(f"error: no model for {name}")
+        models += f"module {name}(); endmodule\n"
+    (work / "cells.v").write_text(models)
+    return netlist
+
+
 def build_simulation(core, period, work):
     layout = f"build/flow/{core}-{period}ns/results/sky130hd/mrv32_{core}/base"
     if not (ROOT / layout / "4_1_cts.odb").is_file():
@@ -55,17 +71,7 @@ def build_simulation(core, period, work):
             proc; opt_clean; write_verilog -noattr /mrv32/build/power/cells.v'""")
     if r.returncode or not cells.is_file():
         sys.exit(f"error: cannot write the netlist\n{r.stdout[-500:]}{r.stderr[-500:]}")
-    # Registers start with random values, as on a real chip. The library has no function for
-    # clock gates (a latch and an AND) and for cells without logic.
-    netlist = (work / "netlist.v").read_text()
-    models = cells.read_text().replace("  reg IQ;", "  reg IQ; initial IQ = $random;")
-    models = re.sub(r"^module sky130_fd_sc_hd__dlclkp_\d\b.*?^endmodule\n", "", models, flags=re.M | re.S)
-    models += (ROOT / "HW/Synth/clock_gates.v").read_text()
-    for name in sorted(set(re.findall(r"\bsky130_fd_sc_hd__\w+", netlist)) - set(re.findall(r"^module (\w+)", models, re.M))):
-        if "tapvpwrvgnd" not in name:
-            sys.exit(f"error: no model for {name}")
-        models += f"module {name}(); endmodule\n"
-    (work / "cells.v").write_text(models)
+    netlist = write_models(work)
     wake = ["-DHAS_WAKE"] if re.search(r"^\s*input\s+wake\s*;", netlist, re.M) else []
     subprocess.run(["iverilog", "-g2012", "-s", "power_tb", f"-Ppower_tb.PERIOD={period}", *wake, "-o", work / "sim.vvp",
                     ROOT / "HW/Synth/power_tb.sv", work / "cells.v", work / "netlist.v"], check=True)
