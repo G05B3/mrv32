@@ -12,5 +12,13 @@ export SYNTH_SLANG_ARGS   = --single-unit --allow-use-before-declare
 export VERILOG_TOP_PARAMS = $(CORE_PARAMS)
 export SDC_FILE           = /mrv32/HW/Synth/constraints.sdc
 
+# 1 for cores with _cg at the end of their name
+export INFER_CLKGATES = $(CLOCK_GATES)
+
+# Registers that share a branch of the clock network, and how far apart they may be (µm). The
+# default of the tool makes groups of one or two, and copies every clock gate for each group.
+export CTS_CLUSTER_SIZE     ?= 50
+export CTS_CLUSTER_DIAMETER ?= 400
+
 export CORE_UTILIZATION       = 45
 export PLACE_DENSITY_LB_ADDON = 0.2

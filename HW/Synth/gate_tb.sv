@@ -15,13 +15,16 @@ module gate_tb;
   string  prog;
   integer max_cycles = 1000000;
   integer cycles = 0, errors = 0;
-  logic   clk = 0, rst_n = 0;
+  logic   clk = 0, rst_n = 1;
   always #5 clk = ~clk;
 
   initial begin
     if (!$value$plusargs("PROG=%s", prog)) $fatal(1, "missing +PROG");
     void'($value$plusargs("MAX_CYCLES=%d", max_cycles));
-    #1 $readmemh(prog, mem.mem);
+    // Reset after the registers got their random start values: one behind a clock gate may see no
+    // clock edge during reset, and then only this edge clears it
+    #1 rst_n = 0;
+    $readmemh(prog, mem.mem);
     repeat (5) @(posedge clk);
     #1 rst_n = 1;
   end

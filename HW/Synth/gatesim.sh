@@ -1,7 +1,8 @@
 #!/bin/sh
 # Checks a netlist against the RTL it came from: gatesim.sh CORE PERIOD_NS PROGRAM...
 # Needs run.sh to have been run for that core and period. Uses the routed netlist if there
-# is one, else the synthesised one. PROGRAM is the name of a test that has been run before.
+# is one, else the synthesised one, or the file NETLIST (power.sh writes the placed one to
+# build/power/). PROGRAM is the name of a test that has been run before.
 # Slow (about 150 cycles per second), so use short programs. Each one stops at its
 # end or after MAX_CYCLES (default 1000), and must not show any difference by then.
 #
@@ -24,6 +25,7 @@ ready=; ! grep -q a_ready "$dir/mrv32_core.sv" || ready=-DHAS_READY
 results=$root/build/flow/$core-${period}ns/results/sky130hd/mrv32_$core/base
 netlist=$results/6_final.v
 [ -f "$netlist" ] || netlist=$results/1_2_yosys.v
+netlist=${NETLIST:-$netlist}
 [ -f "$netlist" ] || { echo "error: no netlist for $core at $period ns; run make synth first" >&2; exit 1; }
 echo "$core: $(basename "$netlist")"
 
@@ -35,6 +37,7 @@ python3 "$root/HW/Synth/add_probes.py" "$netlist" "$work/probed.v" "$work/probes
 [ -s "$work/gates.v" ] || "${CONTAINER:-podman}" run --rm -v "$root:/mrv32" -v "$work/probed.v:/netlist.v:ro" "$image" bash -c "
     cd /OpenROAD-flow-scripts && source env.sh >/dev/null &&
     yosys -q -p 'read_liberty -ignore_miss_func flow/platforms/sky130hd/lib/sky130_fd_sc_hd__tt_025C_1v80.lib; proc;
+        read_verilog -sv /mrv32/HW/Synth/clock_gates.v; proc;
         read_verilog /netlist.v; hierarchy -top mrv32_core; flatten; opt_clean -purge; rename mrv32_core mrv32_core_gates;
         write_verilog -noattr /mrv32/build/gatesim/$core-$tag/gates.v'"
 

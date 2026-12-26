@@ -1,0 +1,22 @@
+description: Parts of CoreMark, to measure power with HW/Synth/power.sh (not part of `all`)
+defaults:
+  reference: spike
+  max_instrs: 1500000
+  with: [third_party/coremark/core_list_join.c, third_party/coremark/core_matrix.c, third_party/coremark/core_state.c, third_party/coremark/core_util.c]
+tests:
+  - name: power_list
+    source: SW/Programs/CoreMark/parts.c
+    cflags: -O3 -falign-functions=16 -funroll-all-loops -finline-functions -falign-jumps=4 -mtune=sifive-3-series -DTOTAL_DATA_SIZE=666 -DITERATIONS=1 -DPART=1
+    expect: tohost 0
+  - name: power_matrix
+    source: SW/Programs/CoreMark/parts.c
+    cflags: -O3 -falign-functions=16 -funroll-all-loops -finline-functions -falign-jumps=4 -mtune=sifive-3-series -DTOTAL_DATA_SIZE=666 -DITERATIONS=1 -DPART=2
+    expect: tohost 0
+  - name: power_state
+    source: SW/Programs/CoreMark/parts.c
+    cflags: -O3 -falign-functions=16 -funroll-all-loops -finline-functions -falign-jumps=4 -mtune=sifive-3-series -DTOTAL_DATA_SIZE=666 -DITERATIONS=1 -DPART=3
+    expect: tohost 0
+  - name: power_wait
+    source: SW/Programs/CoreMark/parts.c
+    cflags: -O3 -falign-functions=16 -funroll-all-loops -finline-functions -falign-jumps=4 -mtune=sifive-3-series -DTOTAL_DATA_SIZE=666 -DITERATIONS=1 -DPART=4
+    expect: tohost 0

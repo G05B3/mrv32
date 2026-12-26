@@ -38,7 +38,7 @@ SPIKE_BIN  := third_party/spike/bin/spike
 SPIKE_JOBS ?= 3
 
 # What a suite needs before it can run
-NEEDS := $(if $(filter coremark,$(SUITE)),coremark) $(if $(filter all rv32ui rv32um rv32mi,$(SUITE)),riscv-tests) $(if $(SPIKE),,$(if $(filter iss,$(REF)),,spike))
+NEEDS := $(if $(filter coremark power,$(SUITE)),coremark) $(if $(filter all rv32ui rv32um rv32mi,$(SUITE)),riscv-tests) $(if $(SPIKE),,$(if $(filter iss,$(REF)),,spike))
 
 .PHONY: help test memtest cachetest run sim pipeline wave suites riscv-tests coremark spike synth pnr gatesim timing clean
 
