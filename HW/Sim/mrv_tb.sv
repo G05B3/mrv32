@@ -59,7 +59,7 @@ module mrv_tb #(
   logic [ADDR_WIDTH-1:0] a_addr, b_addr;
   logic [31:0]           a_wdata, a_rdata, b_wdata, b_rdata;
   logic [3:0]            a_wstrb, b_wstrb;
-  logic                  illegal_instr, periph_valid, tohost_fired;
+  logic                  illegal_instr, periph_valid, tohost_fired, wake;
   logic [31:0]           periph_addr, periph_wdata;
 
 `ifndef CORE_PARAMS
@@ -75,6 +75,9 @@ module mrv_tb #(
     .b_valid(b_valid), .b_addr(b_addr), .b_wdata(b_wdata), .b_wstrb(b_wstrb),
     .b_rdata(b_rdata), .b_rvalid(b_rvalid),
     .periph_valid(periph_valid), .periph_addr(periph_addr), .periph_wdata(periph_wdata),
+`ifdef HAS_WAKE   // v1.9 and later
+    .wake(wake),
+`endif
     .illegal_instr(illegal_instr)
   );
 
@@ -176,7 +179,7 @@ module mrv_tb #(
 
   sim_peripherals periph (
     .clk(clk), .periph_valid(periph_valid), .periph_addr(periph_addr),
-    .periph_wdata(periph_wdata), .tohost_fired(tohost_fired)
+    .periph_wdata(periph_wdata), .tohost_fired(tohost_fired), .wake(wake)
   );
 
   // ---------------- Core probes ----------------
@@ -195,6 +198,10 @@ module mrv_tb #(
   // Every cycle either retires an instruction or is lost to one of these. What is left
   // over is lost to refetching after branches, jumps and traps (plus start-up).
   integer load_stalls = 0, store_stalls = 0, use_stalls = 0, div_stalls = 0;
+  integer sleeping = 0;  // waiting in wfi; the clock of the core stands still in most of these cycles
+`ifdef HAS_WAKE
+  always @(posedge clk) if (rst_n && core.wfi_wait) sleeping = sleeping + 1;
+`endif
 `ifdef HAS_LOAD_WAIT  // v1.6 and later: a load can hold up any instruction behind it
   always @(posedge clk) if (rst_n) begin
     if (core.load_wait || (core.port_wait && core.mem_ren_mem)) load_stalls = load_stalls + 1;
@@ -223,13 +230,13 @@ module mrv_tb #(
   // Both ends are taken when the marker store retires.
   localparam logic [31:0] BENCH_ADDR = 32'h10000030;
   integer region = 0;
-  integer r_cycles, r_retired, r_load, r_store, r_use, r_div, r_imiss, r_dmiss;
+  integer r_cycles, r_retired, r_load, r_store, r_use, r_div, r_imiss, r_dmiss, r_sleep;
 
   task mark_region(input integer id);
     if (region != 0)
-      $display("\nMRV_REGION id=%0d cycles=%0d instret=%0d load=%0d store=%0d load_use=%0d div=%0d imiss=%0d dmiss=%0d", region,
+      $display("\nMRV_REGION id=%0d cycles=%0d instret=%0d load=%0d store=%0d load_use=%0d div=%0d imiss=%0d dmiss=%0d sleep=%0d", region,
                cycles - r_cycles, retired - r_retired, load_stalls - r_load, store_stalls - r_store,
-               use_stalls - r_use, div_stalls - r_div, imisses - r_imiss, dmisses - r_dmiss);
+               use_stalls - r_use, div_stalls - r_div, imisses - r_imiss, dmisses - r_dmiss, sleeping - r_sleep);
     region    = id;
     r_cycles  = cycles;
     r_retired = retired;
@@ -239,6 +246,7 @@ module mrv_tb #(
     r_div     = div_stalls;
     r_imiss   = imisses;
     r_dmiss   = dmisses;
+    r_sleep   = sleeping;
   endtask
 
 `ifdef HAS_READY  // v1.6 and later
@@ -295,15 +303,15 @@ module mrv_tb #(
       done = 1;
       $fdisplay(log_fd, "END %s", reason);
       $fclose(log_fd);
-      $display("\nMRV_STATS cycles=%0d instret=%0d load=%0d store=%0d load_use=%0d div=%0d imiss=%0d dmiss=%0d end=%s", cycles, retired,
-               load_stalls, store_stalls, use_stalls, div_stalls, imisses, dmisses, reason);
+      $display("\nMRV_STATS cycles=%0d instret=%0d load=%0d store=%0d load_use=%0d div=%0d imiss=%0d dmiss=%0d sleep=%0d end=%s", cycles, retired,
+               load_stalls, store_stalls, use_stalls, div_stalls, imisses, dmisses, sleeping, reason);
       $finish;
     end
   endtask
 
   always @(posedge clk) if (rst_n && !done) begin
     cycles = cycles + 1;
-    idle   = retire ? 0 : idle + 1;
+    idle   = (retire || !wake) ? 0 : idle + 1;  // a running timer ends every sleep
 
     if (retire) begin
       retired = retired + 1;

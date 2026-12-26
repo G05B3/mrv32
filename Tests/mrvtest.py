@@ -111,10 +111,10 @@ def expand(entry, defaults, origin):
         first, last = r["seeds"]
         out = []
         for seed in range(first, last + 1):
-            kind = "random" + "_csr" * bool(r.get("csr")) + "_m" * bool(r.get("m"))
+            kind = "random" + "_csr" * bool(r.get("csr")) + "_m" * bool(r.get("m")) + "_wfi" * bool(r.get("wfi"))
             name = f"{kind}_{seed}_{r.get('length', 300)}"
             path = gen / f"{name}.s"
-            path.write_text(gen_random.generate(seed, r.get("length", 300), r.get("csr", False), r.get("m", False)))
+            path.write_text(gen_random.generate(seed, r.get("length", 300), r.get("csr", False), r.get("m", False), r.get("wfi", False)))
             out.append({**base, "name": name, "path": path})
         return out
     if "asm" in entry and "name" in entry:
@@ -206,8 +206,9 @@ def find_spike(has_m):
 
 
 # From v1.6 on a plain name means RV32I, and _zicsr and _m add extensions, in any combination.
-# From v1.8 on _ff makes the register file of flip-flops instead of latches.
-EXTENSIONS = {"zicsr": ".ZICSR(1)", "m": ".RV32M(1)", "ff": ".RF_LATCHES(0)"}
+# From v1.8 on _ff makes the register file of flip-flops instead of latches. From v1.9 on _fm uses the
+# large, fast multiplier and _nowfi leaves out the sleep.
+EXTENSIONS = {"zicsr": ".ZICSR(1)", "m": ".RV32M(1)", "ff": ".RF_LATCHES(0)", "fm": ".FAST_MUL(1)", "nowfi": ".WFI(0)"}
 # Before that a plain name had them all: a final b means without Zicsr, a final i without M
 VARIANTS = {"v1.31b": ("v1.31", ".ZICSR(0)"), "v1.4b": ("v1.4", ".ZICSR(0)"),
             "v1.5b": ("v1.5", ".ZICSR(0)"), "v1.5i": ("v1.5", ".RV32M(0)")}
@@ -270,6 +271,8 @@ def build_core(core, args):
         defines.append("-DHAS_TRAPS")
     if "skip_possible" in source:
         defines.append("-DHAS_SKIP")
+    if "wfi_wait" in source:
+        defines.append("-DHAS_WAKE")
     if caches:
         srcs[1:1] = [d / "mrv32_cache_ram.sv", d / "mrv32_cache.sv"]
         if "m_last" in srcs[2].read_text():
@@ -301,7 +304,7 @@ def build_core(core, args):
         return bool(value) and value[1] == "1"
     features = {name for name, there in {
         "zicsr": has("ZICSR") if "parameter bit ZICSR" in source else (d / "mrv32_csr.sv").is_file(),
-        "m": has("RV32M")}.items() if there}
+        "m": has("RV32M"), "wfi": has("WFI")}.items() if there}
     return {"path": out, "hash": key, "name": label, "iverilog": version, "profile": profile,
             "features": features, "has_ready": "a_ready" in source, "has_m": "m" in features}
 
@@ -414,11 +417,22 @@ def compare(ref_log, rtl_log, expect, spike):
     return None
 
 
+WFI, NOP = (n.to_bytes(4, "little") for n in (0x10500073, 0x00000013))
+
+
 def run_spike(ref, d, max_instrs):
     # Spike does not know when a program is over, so read its log live and stop it then.
     # (--instructions is no use here: every trap costs a whole batch of 5000.)
+    # At a wfi, Spike would sleep forever, because nothing here interrupts it. For the program wfi is
+    # a no-op that takes a while, so Spike gets exactly that.
+    program = (d / "prog.elf").read_bytes()
+    elf = "prog.elf"
+    if WFI in program:
+        elf = "spike.elf"
+        words = [program[i:i + 4] for i in range(0, len(program), 4)]
+        (d / elf).write_bytes(b"".join(NOP if w == WFI else w for w in words))
     p = subprocess.Popen([ref["path"], *ref["args"], f"--dtb={ref['dtb']}", f"--pc={SPIKE_BASE:#x}",
-                          "--log-commits", "prog.elf"], cwd=d, text=True, errors="replace",
+                          "--log-commits", elf], cwd=d, text=True, errors="replace",
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
     timer = threading.Timer(SPIKE_TIMEOUT, p.kill)
     timer.start()
@@ -465,11 +479,11 @@ def run_reference(kind, ref, d, max_instrs, has_m, expect):
 
 
 def make_stats(values, profile):
-    cycles, instret, load, store, use, div, imiss, dmiss = map(int, values)
+    cycles, instret, load, store, use, div, imiss, dmiss, sleep = map(int, values)
     stats = {"cycles": cycles, "instret": instret, "cpi": round(cycles / max(instret, 1), 3)}
     if profile:
         stats["lost"] = {"load": load, "store": store, "load_use": use, "divide": div,
-                         "refetch": cycles - instret - load - store - use - div}
+                         "sleep": sleep, "refetch": cycles - instret - load - store - use - div - sleep}
         stats["imiss"], stats["dmiss"] = imiss, dmiss
     return stats
 
@@ -534,13 +548,13 @@ def run_one(test, core, refs, args, git):
             plus.append("+VCD=wave.vcd")
         r = sh(["vvp", "-n", core["path"], *plus], timeout=max(TIMEOUT, settings["max_instrs"] // 4000), cwd=d)
         (d / "rtl.out").write_text(r.stdout + r.stderr)
-        if m := re.search(r"MRV_STATS cycles=(\d+) instret=(\d+) load=(\d+) store=(\d+) load_use=(\d+) div=(\d+) imiss=(\d+) dmiss=(\d+)", r.stdout):
+        if m := re.search(r"MRV_STATS cycles=(\d+) instret=(\d+) load=(\d+) store=(\d+) load_use=(\d+) div=(\d+) imiss=(\d+) dmiss=(\d+) sleep=(\d+)", r.stdout):
             stats = make_stats(m.groups(), core["profile"])
             regions = re.findall(r"MRV_REGION id=(\d+) cycles=(\d+) instret=(\d+) load=(\d+) store=(\d+) "
-                                 r"load_use=(\d+) div=(\d+) imiss=(\d+) dmiss=(\d+)", r.stdout)
+                                 r"load_use=(\d+) div=(\d+) imiss=(\d+) dmiss=(\d+) sleep=(\d+)", r.stdout)
             if regions:  # report the timed part only; keep the whole program as "total"
                 total = stats
-                stats = make_stats([sum(int(g[i]) for g in regions) for i in range(1, 9)], core["profile"])
+                stats = make_stats([sum(int(g[i]) for g in regions) for i in range(1, 10)], core["profile"])
                 stats["total"] = total
                 stats["regions"] = [{"id": int(g[0]), **make_stats(g[1:], core["profile"])} for g in regions]
             stats["mix"] = instruction_mix(d / "rtl.log", d / "prog.hex", bool(regions))
@@ -722,13 +736,13 @@ def metric_tables(by_test, cores, profile):
             if "lost" in r and "mix" in r:
                 lost, m = r["lost"], r["mix"]
                 rows.append([t, c, f"{r['cycles']:,}", *[percent(n, r["cycles"]) for n in
-                             (r["instret"], lost["load"], lost["store"], lost["load_use"], lost["divide"], lost["refetch"])],
+                             (r["instret"], lost["load"], lost["store"], lost["load_use"], lost["divide"], lost["sleep"], lost["refetch"])],
                              ratio(lost["load"], m["loads"]), ratio(lost["refetch"], m["taken"] + m["jumps"])])
     if rows:
         table("Where the cycles go (% of cycles), and average cycles lost per load and per taken branch or jump\n"
               "(late use = waiting for the result of a load, CSR read, multiplication or division;\n"
               " fetch = waiting for instructions after branches, jumps and traps, or for a slow memory)",
-              ["", "core", "cycles", "working", "load", "store", "late use", "divide", "fetch", "per load", "per jump"], rows)
+              ["", "core", "cycles", "working", "load", "store", "late use", "mul/div", "sleep", "fetch", "per load", "per jump"], rows)
 
 
     rows = [[t, c, r["imiss"], f"{1000 * r['imiss'] / max(r['instret'], 1):.1f}",
@@ -740,7 +754,7 @@ def metric_tables(by_test, cores, profile):
 
 
 def write_csv(path, results):
-    lost, mix = ("load", "store", "load_use", "divide", "refetch"), \
+    lost, mix = ("load", "store", "load_use", "divide", "sleep", "refetch"), \
         ("loads", "stores", "branches", "taken", "jumps", "muldiv", "other")
     with open(path, "w", newline="") as f:
         w = csv.writer(f)

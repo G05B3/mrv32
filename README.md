@@ -64,7 +64,7 @@ Run them from the repository root. Everything is written to `build/`, and `make 
 | `make pipeline PROG=vadd` | Show how instructions move through the pipeline, as text, as a picture and as a page for the browser |
 | `make wave PROG=hazard1` | Run a program and open its waveform in GTKWave |
 | `make synth CORES=v1.6 PERIOD=4.5` | Estimate clock and area in SKY130 (a few minutes) |
-| `make power CORES=v1.8 PERIOD=4.5` | Energy per cycle while running parts of CoreMark (after `make synth`) |
+| `make power CORES=v1.8 PERIOD=4.5` | Energy per cycle while running parts of CoreMark, or any program with `PROG=` (after `make synth`) |
 | `make pnr CORES=v1.6 PERIOD=4.5` | Full layout with place and route (about 30 minutes) |
 
 `PROG` is a path, or the name of a program in the test suites. The first `make run` or `make test` downloads and builds the
@@ -80,6 +80,7 @@ reference simulator Spike, which takes several minutes.
 | `v1.6_zicsr_m` | with CSRs and traps, and multiplication and division (also separately: `v1.6_zicsr`, `v1.6_m`) |
 | `v1.7+i2k+d2k` | with a 2 KB instruction and a 2 KB data cache |
 | `v1.8_ff` | with a register file of flip-flops instead of latches, for FPGAs |
+| `v1.9_m_fm`, `v1.9_nowfi` | with the large, fast multiplier; without sleep |
 
 Caches only make sense with a slow memory. To see what they bring:
 
@@ -181,6 +182,12 @@ make test SUITE=benchmarks CORES="v1.7 v1.7+i2k+d2k" ARGS=--slow-memory
 - Exactly as many cycles as v1.7, but the plain core is 23% smaller and needs 59% less energy for CoreMark
 - Clock gates, larger groups in the clock tree, and a register file made of latches
 - `make power` measures the energy of a core while it runs parts of CoreMark
+
+### RTL v1.9 – Small Multiplier and Sleep
+
+- `wfi` stops the clock of the core until its input `wake` is high, for almost no energy
+- With M and CSRs, the core is 18% smaller and its clock 12% faster, at the same CoreMark score per second: multiplications take 6 cycles
+- `make power` takes any program or suite
 
 See `HW/RTL/README.md` for the details of each version and `Tests/README.md` for running the tests.
 

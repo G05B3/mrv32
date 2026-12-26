@@ -33,7 +33,13 @@ module gate_tb;
   logic [ADDR_WIDTH-1:0] a_addr, b_addr;
   logic [31:0]           a_wdata, a_rdata, b_wdata, b_rdata;
   logic [3:0]            a_wstrb, b_wstrb;
-  logic                  illegal_instr, periph_valid;
+  logic                  illegal_instr, periph_valid, wake;
+  integer                timer = 0;  // the timer of peripherals.sv, for wfi
+  assign wake = (timer == 0);
+  always @(posedge clk) begin
+    if (timer != 0) timer <= timer - 1;
+    if (periph_valid && periph_addr == 32'h10000040) timer <= periph_wdata;
+  end
   logic [31:0]           periph_addr, periph_wdata;
 
   // The RTL drives the memory; the netlist only listens
@@ -44,6 +50,9 @@ module gate_tb;
     .clk(clk), .rst_n(rst_n),
 `ifdef HAS_READY  // v1.6 and later
     .a_ready(a_ready), .b_ready(b_ready),
+`endif
+`ifdef HAS_WAKE   // v1.9 and later
+    .wake(wake),
 `endif
     .a_valid(a_valid), .a_addr(a_addr), .a_wdata(a_wdata), .a_wstrb(a_wstrb),
     .a_rdata(a_rdata), .a_rvalid(a_rvalid),
@@ -62,6 +71,9 @@ module gate_tb;
     .clk(clk), .rst_n(rst_n),
 `ifdef HAS_READY
     .a_ready(a_ready), .b_ready(b_ready),
+`endif
+`ifdef HAS_WAKE   // v1.9 and later
+    .wake(wake),
 `endif
     .a_valid(g_a_valid), .a_addr(g_a_addr), .a_wdata(g_a_wdata), .a_wstrb(g_a_wstrb),
     .a_rdata(a_rdata), .a_rvalid(a_rvalid),

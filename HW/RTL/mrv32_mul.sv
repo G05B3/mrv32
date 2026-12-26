@@ -87,27 +87,3 @@ module mrv32_mul (
     assign product = layer8[0] + layer8[1];
     assign result  = upper ? product[63:32] : product[31:0];
 endmodule
-
-
-// One layer of carry-save adders: every three rows become two with the same sum.
-// Rows that are left over pass through.
-module mrv32_csa #(
-    parameter integer ROWS = 3
-) (
-    input  logic [ROWS-1:0][63:0]        in,
-    output logic [ROWS-ROWS/3-1:0][63:0] out
-);
-    localparam integer GROUPS = ROWS / 3;
-    logic [63:0] a, b, c;
-    always_comb begin
-        for (int g = 0; g < GROUPS; g++) begin
-            a = in[3*g];
-            b = in[3*g+1];
-            c = in[3*g+2];
-            out[2*g]   = a ^ b ^ c;
-            out[2*g+1] = ((a & b) | (a & c) | (b & c)) << 1;
-        end
-        for (int r = 3*GROUPS; r < ROWS; r++)
-            out[r-GROUPS] = in[r];
-    end
-endmodule

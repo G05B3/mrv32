@@ -39,7 +39,8 @@ second. `make run` also shows the output, next to the comparison with the refere
 `v1.6` or `work` is RV32I, and `_zicsr` and `_m` add extensions (`v1.6_zicsr_m`). v1.31 to v1.5 use the older names: a
 final `b` is without Zicsr, a final `i` without M. `+i2k` and `+d2k` put an instruction and a data cache in front of the
 memory (v1.6 on, with `--slow-memory` or `--random-memory`): any power of two from 32 bytes per way on, with 1, 2 or 4
-ways, 2 if not given (`+d512`, `+i1k1w`, `+d4k4w`). `_ff` makes the register file of flip-flops instead of latches (v1.8 on).
+ways, 2 if not given (`+d512`, `+i1k1w`, `+d4k4w`). `_ff` makes the register file of flip-flops instead of latches (v1.8 on), `_fm` uses the fast multiplier
+and `_nowfi` leaves out the sleep (both v1.9 on).
 
 ```bash
 make test SUITE=benchmarks CORES="work work+i2k work+i2k+d2k" ARGS=--slow-memory
@@ -140,6 +141,7 @@ make test SUITE=benchmarks_large                        # large sizes, several m
 make run PROG=quicksort                                 # one benchmark
 make test SUITE=coremark                                # CoreMark, several minutes, see SW/Programs/CoreMark/
 make test SUITE=power                                   # its parts on their own, used by `make power` (HW/Synth/README.md)
+make test SUITE=wfi CORES=work ARGS=--random-memory     # sleeping, until the simulation timer (0x10000040) wakes the core
 ```
 
 Programs mark their kernel with `bench_start(id)` and `bench_stop()`. For those programs, all metrics

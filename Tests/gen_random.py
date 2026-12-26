@@ -2,6 +2,7 @@
 
 With csr=True the programs also use CSR instructions, and trap on purpose: illegal
 instructions, misaligned accesses and jumps, ecall, ebreak. These need Spike as reference.
+With wfi=True they sleep until a timer (HW/RTL/peripherals.sv) wakes them, often right after other instructions.
 With m=True they multiply and divide, often with operands that are special cases.
 """
 import random
@@ -54,7 +55,7 @@ def system_instruction(r, reg, target):
     return r.choice(["ecall", "ebreak", "fence"])
 
 
-def generate(seed, length, csr=False, m=False):
+def generate(seed, length, csr=False, m=False, wfi=False):
     r = random.Random(seed)
     # Few registers and a small data window, so that dependencies are frequent.
     # x10 = data pointer and x11 = jalr target are never picked as destinations.
@@ -83,6 +84,12 @@ def generate(seed, length, csr=False, m=False):
             if r.random() < .3:
                 out.append(f"    li {reg()}, {r.choice(SPECIAL)}")
             out.append(f"L{i}:\n    {r.choice(MULDIV)} {reg()}, {reg()}, {reg()}")
+            continue
+        if wfi and r.random() < .15:
+            # Sometimes the timer runs out before the wfi, or was never started
+            if r.random() < .8:
+                out.append(f"    li x18, 0x10000000\n    li x19, {r.choice([0, 1, 2, 3, 5, 8, 12, 20, 40, 90])}\n    sw x19, 0x40(x18)")
+            out.append(f"L{i}:\n    wfi")
             continue
         k = r.random()
         if k < .30:   ins = f"{r.choice(ALU)} {reg()}, {reg()}, {reg()}"

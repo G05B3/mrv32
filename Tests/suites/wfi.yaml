@@ -1,0 +1,34 @@
+description: Sleeping with wfi until a timer wakes the core (v1.9 and later, needs `make spike`)
+defaults:
+  reference: spike
+  needs: [wfi]
+  expect: loop
+tests:
+  - random: {seeds: [1, 40], length: 300, wfi: true}
+
+  # Loads, stores, a branch and a loop around a sleep; the timer runs out before, at and after the wfi
+  - name: wfi_neighbours
+    asm: |
+      li    x1, 0x18000
+      li    x2, 0x10000000
+      li    x3, 1234
+      li    x9, 24
+      again:
+      sw    x9, 0x40(x2)
+      sw    x3, 0(x1)
+      lw    x4, 0(x1)
+      wfi
+      add   x5, x4, x9
+      sw    x5, 4(x1)
+      lbu   x6, 4(x1)
+      sw    x9, 0x40(x2)
+      wfi
+      wfi
+      xor   x7, x6, x5
+      andi  x8, x9, 1
+      beqz  x8, 1f          # drops the wfi every other time
+      wfi
+      1: add x3, x3, x7
+      addi  x9, x9, -1
+      bnez  x9, again
+      end: j end
