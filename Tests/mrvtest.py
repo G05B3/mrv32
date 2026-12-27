@@ -32,7 +32,7 @@ PREFIX = os.environ.get("RISCV_PREFIX", "riscv64-unknown-elf-")
 TIMEOUT = 300  # seconds of wall time per tool invocation (long simulations get more)
 SPIKE_TIMEOUT = 60
 DEFAULTS = {"max_instrs": 20000, "cflags": [], "xfail": None, "expect": None, "reference": "iss", "skip": [], "only": [], "needs": [], "lacks": [], "suffix": "",
-            "fast_memory": False, "with": [], "iterations": 0}
+            "fast_memory": False, "interrupts": False, "with": [], "iterations": 0}
 REFERENCES = ("iss", "spike", "none")
 # Spike has its own devices in the first pages, so its programs are linked here and the
 # RTL gets a jump from the reset address.
@@ -111,10 +111,10 @@ def expand(entry, defaults, origin):
         first, last = r["seeds"]
         out = []
         for seed in range(first, last + 1):
-            kind = "random" + "_csr" * bool(r.get("csr")) + "_m" * bool(r.get("m")) + "_wfi" * bool(r.get("wfi"))
+            kind = "random" + "_csr" * bool(r.get("csr")) + "_m" * bool(r.get("m")) + "_wfi" * bool(r.get("wfi")) + "_irq" * bool(r.get("irq"))
             name = f"{kind}_{seed}_{r.get('length', 300)}"
             path = gen / f"{name}.s"
-            path.write_text(gen_random.generate(seed, r.get("length", 300), r.get("csr", False), r.get("m", False), r.get("wfi", False)))
+            path.write_text(gen_random.generate(seed, r.get("length", 300), r.get("csr", False), r.get("m", False), r.get("wfi", False), r.get("irq", False)))
             out.append({**base, "name": name, "path": path})
         return out
     if "asm" in entry and "name" in entry:
@@ -271,6 +271,8 @@ def build_core(core, args):
         defines.append("-DHAS_TRAPS")
     if "skip_possible" in source:
         defines.append("-DHAS_SKIP")
+    if "irq_timer" in source:
+        defines.append("-DHAS_IRQ")
     if "wfi_wait" in source:
         defines.append("-DHAS_WAKE")
     if caches:
@@ -305,6 +307,8 @@ def build_core(core, args):
     features = {name for name, there in {
         "zicsr": has("ZICSR") if "parameter bit ZICSR" in source else (d / "mrv32_csr.sv").is_file(),
         "m": has("RV32M"), "wfi": has("WFI")}.items() if there}
+    if "irq_timer" in source and "zicsr" in features:
+        features.add("irq")
     return {"path": out, "hash": key, "name": label, "iverilog": version, "profile": profile,
             "features": features, "has_ready": "a_ready" in source, "has_m": "m" in features}
 
@@ -390,9 +394,47 @@ def convert_spike_log(lines, max_instrs):
     return out
 
 
-def compare(ref_log, rtl_log, expect, spike):
+def read_program(hexfile):
+    """The program image as {address: byte}."""
+    memory, addr = {}, 0
+    for word in hexfile.read_text().split():
+        if word[0] == "@":
+            addr = int(word[1:], 16)
+        else:
+            memory[addr] = int(word, 16)
+            addr += 1
+    return memory
+
+
+def remove_handlers(lines, hexfile):
+    """Cuts interrupt handlers out of a commit log, each from its IRQ line to its mret. The program
+    must not notice them, so the rest has to look as if there had been no interrupt."""
+    memory = read_program(hexfile)
+    out, inside, last_pc = [], False, None
+    for line in lines:
+        if line.startswith("IRQ "):
+            inside = True
+        elif line.startswith("END "):
+            return out + ["END in an interrupt handler" if inside else line]
+        elif inside:
+            pc = int(line[:8], 16)
+            inside = bytes(memory.get(pc + i, 0) for i in range(4)) != MRET
+        else:
+            out.append(line)
+            if line[:8] == last_pc:  # an interrupt can hide the first round of the final loop from mrv_tb.sv
+                return out + ["END loop"]
+            last_pc = line[:8]
+    return out
+
+
+def compare(ref_log, rtl_log, expect, spike, hexfile, interrupts):
     """Returns None if everything agrees, otherwise a description of the first problem."""
     rtl = rtl_log.read_text().splitlines()
+    if interrupts:
+        if not any(line.startswith("IRQ ") for line in rtl):
+            return "there was no interrupt"
+        if ref_log is not None:
+            rtl = remove_handlers(rtl, hexfile)
     if not rtl or not rtl[-1].startswith("END "):
         return "RTL simulation stopped early (see rtl.out)"
     if ref_log is None:  # self-checking test
@@ -417,20 +459,21 @@ def compare(ref_log, rtl_log, expect, spike):
     return None
 
 
-WFI, NOP = (n.to_bytes(4, "little") for n in (0x10500073, 0x00000013))
+WFI, NOP, MRET, ENABLE = (n.to_bytes(4, "little") for n in (0x10500073, 0x00000013, 0x30200073, 0x304f9073))
 
 
 def run_spike(ref, d, max_instrs):
     # Spike does not know when a program is over, so read its log live and stop it then.
     # (--instructions is no use here: every trap costs a whole batch of 5000.)
     # At a wfi, Spike would sleep forever, because nothing here interrupts it. For the program wfi is
-    # a no-op that takes a while, so Spike gets exactly that.
+    # a no-op that takes a while, so Spike gets exactly that. The same for `csrw mie, x31`, which enables
+    # interrupts: they never come at the same moment in Spike, so it runs without (see remove_handlers).
     program = (d / "prog.elf").read_bytes()
     elf = "prog.elf"
-    if WFI in program:
+    if WFI in program or ENABLE in program:
         elf = "spike.elf"
         words = [program[i:i + 4] for i in range(0, len(program), 4)]
-        (d / elf).write_bytes(b"".join(NOP if w == WFI else w for w in words))
+        (d / elf).write_bytes(b"".join(NOP if w in (WFI, ENABLE) else w for w in words))
     p = subprocess.Popen([ref["path"], *ref["args"], f"--dtb={ref['dtb']}", f"--pc={SPIKE_BASE:#x}",
                           "--log-commits", elf], cwd=d, text=True, errors="replace",
                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
@@ -494,19 +537,16 @@ OPCODES = {0x03: "loads", 0x23: "stores", 0x63: "branches", 0x6F: "jumps", 0x67:
 
 def instruction_mix(log, hexfile, timed):
     """Count the retired instructions by type, in the timed regions only if there are any."""
-    memory, addr = {}, 0
-    for word in hexfile.read_text().split():
-        if word[0] == "@":
-            addr = int(word[1:], 16)
-        else:
-            memory[addr] = int(word, 16)
-            addr += 1
+    memory = read_program(hexfile)
     mix = dict.fromkeys(("loads", "stores", "branches", "jumps", "muldiv", "other", "taken"), 0)
     active, previous, kind = not timed, None, None
     with open(log) as f:
         for line in f:
             if line.startswith("END"):
                 break
+            if line.startswith("IRQ "):
+                previous = None
+                continue
             pc = int(line[:8], 16)
             if previous is not None and kind == "branches" and pc != previous + 4:
                 mix["taken"] += 1
@@ -558,7 +598,7 @@ def run_one(test, core, refs, args, git):
                 stats["total"] = total
                 stats["regions"] = [{"id": int(g[0]), **make_stats(g[1:], core["profile"])} for g in regions]
             stats["mix"] = instruction_mix(d / "rtl.log", d / "prog.hex", bool(regions))
-        detail = compare(None if kind == "none" else d / "ref.log", d / "rtl.log", test["expect"], kind == "spike")
+        detail = compare(None if kind == "none" else d / "ref.log", d / "rtl.log", test["expect"], kind == "spike", d / "prog.hex", test["interrupts"])
         status = "FAIL" if detail else "PASS"
         if xfail:
             status = "XFAIL" if detail else "XPASS"

@@ -34,11 +34,18 @@ module gate_tb;
   logic [31:0]           a_wdata, a_rdata, b_wdata, b_rdata;
   logic [3:0]            a_wstrb, b_wstrb;
   logic                  illegal_instr, periph_valid, wake;
-  integer                timer = 0;  // the timer of peripherals.sv, for wfi
-  assign wake = (timer == 0);
+  integer                timer = 0, irq_t = 0, irq_e = 0;  // the timer of peripherals.sv, for wfi
+  logic                  irq_timer = 0, irq_external = 0, irq_used = 0;  // and its interrupts
+  assign wake = (timer == 0) && !irq_used;
   always @(posedge clk) begin
     if (timer != 0) timer <= timer - 1;
     if (periph_valid && periph_addr == 32'h10000040) timer <= periph_wdata;
+    if (irq_t != 0) irq_t <= irq_t - 1;
+    if (irq_e != 0) irq_e <= irq_e - 1;
+    if (irq_t == 1) irq_timer    <= 1;
+    if (irq_e == 1) irq_external <= 1;
+    if (periph_valid && periph_addr == 32'h10000044) {irq_timer, irq_t, irq_used}    <= {1'b0, periph_wdata, 1'b1};
+    if (periph_valid && periph_addr == 32'h10000048) {irq_external, irq_e, irq_used} <= {1'b0, periph_wdata, 1'b1};
   end
   logic [31:0]           periph_addr, periph_wdata;
 
@@ -53,6 +60,9 @@ module gate_tb;
 `endif
 `ifdef HAS_WAKE   // v1.9 and later
     .wake(wake),
+`endif
+`ifdef HAS_IRQ    // v1.92 and later
+    .irq_timer(irq_timer), .irq_external(irq_external),
 `endif
     .a_valid(a_valid), .a_addr(a_addr), .a_wdata(a_wdata), .a_wstrb(a_wstrb),
     .a_rdata(a_rdata), .a_rvalid(a_rvalid),
@@ -74,6 +84,9 @@ module gate_tb;
 `endif
 `ifdef HAS_WAKE   // v1.9 and later
     .wake(wake),
+`endif
+`ifdef HAS_IRQ    // v1.92 and later
+    .irq_timer(irq_timer), .irq_external(irq_external),
 `endif
     .a_valid(g_a_valid), .a_addr(g_a_addr), .a_wdata(g_a_wdata), .a_wstrb(g_a_wstrb),
     .a_rdata(a_rdata), .a_rvalid(a_rvalid),

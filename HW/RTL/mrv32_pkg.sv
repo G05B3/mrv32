@@ -127,7 +127,9 @@ package mrv32_pkg;
       CAUSE_BREAKPOINT       = 32'd3,
       CAUSE_LOAD_MISALIGNED  = 32'd4,
       CAUSE_STORE_MISALIGNED = 32'd6,
-      CAUSE_ECALL_M          = 32'd11;
+      CAUSE_ECALL_M          = 32'd11,
+      CAUSE_IRQ_TIMER        = 32'h80000007,
+      CAUSE_IRQ_EXTERNAL     = 32'h8000000B;
 
   // ----------------------------
   // Write strobe helpers (byte enables)

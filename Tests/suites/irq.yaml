@@ -1,0 +1,40 @@
+description: Interrupts from a timer and an external line (v1.92 and later with Zicsr, needs `make spike`)
+defaults:
+  reference: spike
+  needs: [irq]
+  interrupts: true
+  max_instrs: 200000
+tests:
+  # Two devices interrupt random programs all the time. Without the handler, the log must match Spike,
+  # which runs the same program without interrupts
+  - random: {seeds: [1, 60], length: 300, irq: true}
+    expect: loop
+
+  # The rest checks itself: exit code 0, or the number of the check that failed
+  - {source: SW/Programs/Interrupts/irq_rules.s, reference: none, expect: tohost 0, needs: [irq, wfi]}
+  - {source: SW/Programs/Interrupts/blink.c, reference: none, expect: tohost 0, cflags: -O2}
+  # Interrupts enabled for a single instruction at a time still get through
+  - name: irq_short_window
+    reference: none
+    expect: tohost 0
+    asm: |
+      la    x1, handler
+      csrw  mtvec, x1
+      li    x28, 0x10000000
+      li    x1, 0x80
+      csrw  mie, x1
+      li    x9, 20
+      li    x2, 7
+      sw    x2, 0x44(x28)
+      again:
+      csrsi mstatus, 8
+      csrci mstatus, 8
+      bgtz  x9, again
+      sw    x0, 0x10(x28)
+      1: j 1b
+      .align 2
+      handler:
+      addi  x9, x9, -1
+      addi  x2, x2, 1
+      sw    x2, 0x44(x28)
+      mret

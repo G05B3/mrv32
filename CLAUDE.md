@@ -10,7 +10,7 @@ The Roadmap and Long-Term Goals in `README.md` are loose ideas, not decisions. D
 ## Layout
 
 - `HW/RTL/*.sv`: the **working copy** of the core; edit here.
-- `HW/RTL/core_v1.0/`, `core_v1.1/`, `core_v1.2/`, `core_v1.3/`, `core_v1.31/`, `core_v1.4/`, `core_v1.5/`, `core_v1.6/`, `core_v1.61/`, `core_v1.7/`, `core_v1.8/`, `core_v1.9/`, `core_v1.91/`: frozen snapshots for comparison; don't edit. New RTL features become a new `core_v<version>` snapshot with a section in `HW/RTL/README.md`.
+- `HW/RTL/core_v1.0/`, `core_v1.1/`, `core_v1.2/`, `core_v1.3/`, `core_v1.31/`, `core_v1.4/`, `core_v1.5/`, `core_v1.6/`, `core_v1.61/`, `core_v1.7/`, `core_v1.8/`, `core_v1.9/`, `core_v1.91/`, `core_v1.92/`: frozen snapshots for comparison; don't edit. New RTL features become a new `core_v<version>` snapshot with a section in `HW/RTL/README.md`.
 - `HW/RTL/mem_dual_port.sv`, `peripherals.sv`: simulation memory (2-cycle reads) and UART/TOHOST model, shared by all core versions.
 - `HW/RTL/mem_slow.sv`: same ports as `mem_dual_port.sv`, but one shared memory that serves one request at a time (`--slow-memory [N]`, 10 cycles each by default). Measure memory work on both.
 - `HW/RTL/mem_random.sv`: random delays (`--random-memory`), to find bugs that fixed timing hides.
@@ -25,7 +25,7 @@ The Roadmap and Long-Term Goals in `README.md` are loose ideas, not decisions. D
 
 ## Architecture
 
-- RV32I. v1.2 adds Zicsr, machine-mode exceptions and FENCE as a no-op; no interrupts. v1.5 adds M. `mrvtest.py` compiles C with `-march=rv32im_zicsr` for cores with M (compared with Spike, since the ISS stays RV32I) and `rv32i_zicsr` for the others, which get multiply/divide from `-lgcc`.
+- RV32I. v1.2 adds Zicsr, machine-mode exceptions and FENCE as a no-op; v1.92 adds interrupts. v1.5 adds M. `mrvtest.py` compiles C with `-march=rv32im_zicsr` for cores with M (compared with Spike, since the ISS stays RV32I) and `rv32i_zicsr` for the others, which get multiply/divide from `-lgcc`.
 - From v1.6 on, a plain name (`v1.6`, `work`) is RV32I, and extensions are added: `v1.6_zicsr`, `work_m`, `work_zicsr_m`. The plain core is the main one: tune and route that one. An extension that is off must cost nothing.
 - v1.0: one instruction in flight. v1.1: 5-stage in-order pipeline (IF/ID/EX/MEM/WB) with MEM->EX and WB->EX forwarding, a load-use stall, and branches/jumps resolved in MEM.
 - v1.2: same pipeline; CSR accesses, exceptions and `mret` happen in MEM and share the branch flush (`redirect`).
@@ -39,10 +39,11 @@ The Roadmap and Long-Term Goals in `README.md` are loose ideas, not decisions. D
 - v1.8: same cycles, less area and energy. Synthesis inserts clock gates (older cores: `_cg` in the name), and the register file is made of latches (`RF_LATCHES`, `v1.8_ff` for flip-flops). They open in the first half of WB, so the write enable comes one stage early. `mrv32_clock_gate.sv` and `mrv32_latch.sv` are replaced by library cells in synthesis (`HW/Synth/cells_sky130.sv`).
 - v1.9: `mrv32_muldiv.sv` multiplies 8 bits per cycle (6 cycles, stalls in MEM like a division); `FAST_MUL` (`_fm`) keeps the old multiplier. `wfi` waits in MEM for the input `wake` and stops the clock of the whole core (`clk_run`) once no memory answer is on its way (`WFI`, `_nowfi` without). Use `clk_run` for everything in the core. The runner gives Spike a no-op for `wfi`, since it would sleep forever.
 - v1.91: same cycles as v1.9, fewer registers. Data registers (PC, operands, immediate, results) only load for instructions that use them (`uses_pc`, `uses_imm`, ...) and keep old values otherwise, so a new use of one needs its condition extended. `pc_ex`, `pc_mem`, `mw_pc` and `pc_wb` exist only for the testbench; hardware uses `pc_kept_ex` and `pc_kept_mem`. The predicted target is checked in EX against the PC of the next instruction (`target_ok_ex`).
+- v1.92: interrupts (`irq_timer`, `irq_external`; only with Zicsr) replace the instruction entering ID by an all-zero marker with `irq_id`, which traps in MEM. Tests with `interrupts: true` cut the handlers out of the log and compare the rest with Spike (`Tests/README.md`).
 - Up to v1.5 the LSU is blocking: loads stall the pipeline until the data arrives. From v1.3 on, requests are sent in the first MEM cycle and stores do not stall.
 - v1.3 fetch: a flush empties the buffer and refetches in the same cycle, dropping stale responses. JAL and backward branches are predicted taken in ID (`predict`); MEM fixes mispredictions (`redirect`). Up to v1.2, wrong-path entries drained one by one.
 - Bubbles must be real NOPs: the hazard logic uses the decoded fields without checking the valid bit.
-- Memory map: 1 MiB RAM at `0x00000000` (reset PC is 0); UART TX `0x10000000`; TOHOST `0x10000010` (a word write ends the simulation with that exit code); simulation timer for `wake` `0x10000040`. The source of truth is `SW/Link/memmap.mk`, but the RTL repeats the values in `mrv32_pkg.sv`, `mrv32_core.sv` and `peripherals.sv`.
+- Memory map: 1 MiB RAM at `0x00000000` (reset PC is 0); UART TX `0x10000000`; TOHOST `0x10000010` (a word write ends the simulation with that exit code); simulation timer for `wake` `0x10000040`, for interrupts `0x10000044` and `0x10000048`. The source of truth is `SW/Link/memmap.mk`, but the RTL repeats the values in `mrv32_pkg.sv`, `mrv32_core.sv` and `peripherals.sv`.
 
 ## Tools
 

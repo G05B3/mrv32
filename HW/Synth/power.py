@@ -73,6 +73,8 @@ def build_simulation(core, period, work):
         sys.exit(f"error: cannot write the netlist\n{r.stdout[-500:]}{r.stderr[-500:]}")
     netlist = write_models(work)
     wake = ["-DHAS_WAKE"] if re.search(r"^\s*input\s+wake\s*;", netlist, re.M) else []
+    if re.search(r"^\s*input\s+irq_timer\s*;", netlist, re.M):
+        wake.append("-DHAS_IRQ")
     subprocess.run(["iverilog", "-g2012", "-s", "power_tb", f"-Ppower_tb.PERIOD={period}", *wake, "-o", work / "sim.vvp",
                     ROOT / "HW/Synth/power_tb.sv", work / "cells.v", work / "netlist.v"], check=True)
     return layout
