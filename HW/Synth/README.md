@@ -60,6 +60,8 @@ Memories are not included. Typical conditions (25 °C, 1.8 V), after placement a
 | v1.9_zicsr_m | 225 MHz | 0.156 mm² | 8.79x | 9.89x |
 | v1.91 (RV32I) | 240 MHz | 0.110 mm² | 6.69x | 8.03x |
 | v1.91_zicsr_m | 234 MHz | 0.155 mm² | 8.79x | 10.3x |
+| v1.92 (RV32I) | 241 MHz | 0.111 mm² | 6.69x | 8.06x |
+| v1.92_zicsr_m | 234 MHz | 0.155 mm² | 8.79x | 10.3x |
 
 All before v1.8 were laid out with the default clock tree of the flow. With the present settings (see *Clock network*) older versions
 come out 5 to 6% smaller.
@@ -105,8 +107,23 @@ Energy per cycle in pJ (4 ns target), without memories:
 | v1.8_zicsr_m | 133 | 167 | 164 | 138 |
 | v1.9 | 89 | 113 | 113 | 96 |
 | v1.9_zicsr_m | 112 | 123 | 140 | 116 |
-| **v1.91** | **77** | **102** | **100** | **82** |
-| **v1.91_zicsr_m** | **99** | **112** | **125** | **101** |
+| v1.91 | 77 | 102 | 100 | 82 |
+| v1.91_zicsr_m | 99 | 112 | 125 | 101 |
+| **v1.92** | **78** | **104** | **101** | **83** |
+| **v1.92_zicsr_m** | **90** | **103** | **116** | **93** |
+
+By block, for v1.91 (average of lists, matrices and state machine, each with its part of the clock tree):
+
+| | RV32I | RV32IM + Zicsr |
+|---|---|---|
+| Logic of all blocks | 41.5 | 43.2 |
+| Pipeline registers | 32.2 | 37.1 |
+| Branch predictor | 6.2 | 5.8 |
+| Register file | 5.6 | 8.4 |
+| Fetch PCs and pointers | 5.2 | 4.8 |
+| Fetch buffer | 1.6 | 1.8 |
+| CSRs (cheaper since v1.92) | | 8.2 |
+| Multiplier and divider | | 2.3 |
 
 Asleep in `wfi`, v1.9 needs less than 0.1 pJ per cycle.
 
@@ -164,7 +181,7 @@ to know whether the request before missed. Now the requests always move on, and 
 
 ## Netlist check
 
-`make gatesim` runs the RTL and the netlist side by side on fifteen random programs, 1000 cycles each, and compares every output and register
+`make gatesim` runs the RTL and the netlist side by side on random programs, 1000 cycles each, and compares every output and register
 (except re-encoded state machines) in every cycle. From v1.6 on, the memory answers after random times. It checks function, not timing, and it only covers logic that the programs use:
 for example, the upper bits of the counters never change. With ten random gates changed on purpose, two of these programs caught eight. It is a test, not a proof.
 

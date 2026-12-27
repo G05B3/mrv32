@@ -25,6 +25,7 @@ case ${core}_ in *_nowfi_*) params="$params${params:+,}.WFI(0)" ;; esac
 dir=$root/HW/RTL; [ "$base" = work ] || dir=$dir/core_$base
 ready=; ! grep -q a_ready "$dir/mrv32_core.sv" || ready=-DHAS_READY
 ! grep -q wfi_wait "$dir/mrv32_core.sv" || ready="$ready -DHAS_WAKE"
+! grep -q irq_timer "$dir/mrv32_core.sv" || ready="$ready -DHAS_IRQ"
 
 results=$root/build/flow/$core-${period}ns/results/sky130hd/mrv32_$core/base
 netlist=$results/6_final.v

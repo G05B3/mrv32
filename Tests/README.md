@@ -103,7 +103,7 @@ defaults:                    # apply to every test in this file
   max_instrs: 20000
   expect: tohost 0           # how the program must end
   reference: iss             # or spike, or none for self-checking tests (needs expect)
-  needs: [zicsr]             # only for cores with these extensions (zicsr, m); `lacks:` is the opposite
+  needs: [zicsr]             # only for cores with these features (zicsr, m, wfi, irq); `lacks:` is the opposite
   skip: [v1.0]               # cores that cannot run it (or `only:` to list the ones that can)
 tests:
   - source: SW/Programs/MRVBench/*.c   # path or glob, from the repo root
@@ -119,7 +119,8 @@ tests:
     asm: |
       li x1, 5
       1: j 1b
-  - random: {seeds: [1, 40], length: 300}   # csr: true adds CSR instructions and traps, m: true multiplications and divisions
+  - random: {seeds: [1, 40], length: 300}   # csr: true adds CSR instructions and traps, m: true multiplications and divisions,
+                                          # wfi: true sleep, irq: true interrupts
   - source: SW/Programs/SimpleBench/test3.s
     xfail: why it fails      # or per core: {v1.1: why it fails}
 ```
@@ -129,6 +130,17 @@ tests:
 sides agree. `illegal` only applies to `iss` tests: with the other references the core takes its trap.
 Cores without Zicsr (like `v1.6` or `v1.5b`) have no traps, so there it also works with `reference: none`.
 A test marked `xfail` that starts passing is reported as `XPASS` and counts as a failure.
+
+## Interrupts
+
+Two devices of the simulation interrupt the core: a write of N to `0x10000044` (timer) or `0x10000048` (external) raises
+the line N cycles later, until the next write. 0 only lowers it. From the first such write on, `wfi` really waits.
+
+Interrupts come at other moments in every version and with every memory, so no reference can follow them. Instead, a test
+with `interrupts: true` has a handler that leaves no trace in what the program sees. The testbench marks each interrupt in the
+log with `IRQ <cause>`, the runner removes everything from there to the `mret`, and the rest must match Spike. Spike runs the
+same program without interrupts: it does not get the instruction `csrw mie, x31`, which must be the one that enables them.
+Without a reference (`reference: none`), the test only checks its ending, and that there was an interrupt.
 
 ## Benchmarks
 
@@ -142,6 +154,7 @@ make run PROG=quicksort                                 # one benchmark
 make test SUITE=coremark                                # CoreMark, several minutes, see SW/Programs/CoreMark/
 make test SUITE=power                                   # its parts on their own, used by `make power` (HW/Synth/README.md)
 make test SUITE=wfi CORES=work ARGS=--random-memory     # sleeping, until the simulation timer (0x10000040) wakes the core
+make test SUITE=irq CORES=work_zicsr                    # interrupts, see below
 ```
 
 Programs mark their kernel with `bench_start(id)` and `bench_stop()`. For those programs, all metrics

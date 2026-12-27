@@ -194,6 +194,11 @@ make test SUITE=benchmarks CORES="v1.7 v1.7+i2k+d2k" ARGS=--slow-memory
 - Exactly as many cycles as v1.9, with a 4 to 5% faster clock and 10% less energy for CoreMark
 - Predicted targets and return addresses no longer travel through the pipeline, and data registers only load what is used
 
+### RTL v1.92 – Interrupts
+
+- With CSRs, the core takes interrupts from a timer and one external line, also out of `wfi`; example in `SW/Programs/Interrupts/blink.c`
+- Counters that are clocked less: 8% less energy with M and CSRs, at the same clock and area. The plain core is unchanged
+
 See `HW/RTL/README.md` for the details of each version and `Tests/README.md` for running the tests.
 
 The v1.1 core has been validated against the current MRVBench suite (`vadd`, `memcpy`, and `dotprod`) and achieves an approximately 3× speedup over v1.0 on these benchmarks.

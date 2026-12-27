@@ -20,6 +20,9 @@ module power_tb;
 `ifdef HAS_WAKE
         .wake(wake),
 `endif
+`ifdef HAS_IRQ
+        .irq_timer(1'b0), .irq_external(1'b0),
+`endif
         .illegal_instr(illegal));
 
     logic [7:0]    mem [0:1048575];

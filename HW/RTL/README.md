@@ -724,6 +724,51 @@ After placement and clock tree, 4 ns target:
 
 ---
 
+## v1.92 — Interrupts and Cheaper Counters
+
+Until now the core could sleep, but not react to a device on its own. v1.92 adds interrupts to the cores with Zicsr. The plain core has the same logic and cycles as before, only two more inputs that it ignores.
+
+### Interrupts
+
+Two input lines, `irq_timer` and `irq_external`. Each stays high until the program has served its device.
+
+| CSR | New in v1.92 |
+|---|---|
+| `mie` | `MTIE` (bit 7) and `MEIE` (bit 11) enable the two lines |
+| `mip` | `MTIP` and `MEIP`, read-only: the state of the lines |
+| `mcause` | `0x80000007` timer, `0x8000000b` external. The external one goes first |
+| `mtvec` | With `MODE` = 1, interrupts jump to `BASE + 4 * cause`. `BASE` is then a multiple of 64: its lower bits become 0 |
+
+- **How one is taken:** while one is pending, the instruction going into ID is replaced by a marker, which is an illegal instruction (all zeros) with an extra bit. In MEM it traps with the PC of the instruction it replaced. Everything older has completed by then and everything younger is flushed, so interrupts are precise, and forwarding, stalls and the conditional skip did not have to change. If the interrupt has vanished on the way, that instruction is fetched again.
+- **Latency:** 12 to 15 cycles from the line to the first instruction of the handler in MEM, with a 2-cycle memory. A load, store or division in progress is completed first.
+- **Enabling:** writes to `mstatus` and `mie` while a line is high, and every `wfi` with an enabled line, refetch the next instruction, so that a waiting interrupt is taken right there. A window of one instruction (`csrsi`, `csrci`) is enough.
+- **Sleep:** a line enabled in `mie` ends `wfi`, even with `mstatus.MIE` = 0. The input `wake` still does too; tie it to 0 if only interrupts should. To sleep without missing an interrupt, check and sleep with `mstatus.MIE` = 0 (`SW/Programs/Interrupts/blink.c`).
+- **One cycle late:** the lines go through a register. The instruction right behind the store that serves a device can still be interrupted, but only if interrupts are on at that point, so not in a handler.
+- **Not included:** a timer to go with it (`mtime`, `mtimecmp`), an interrupt controller for several devices, software interrupts, and synchronisers for lines from another clock.
+
+### Counters
+
+`mcycle` and `minstret` are now split in parts of 4, 28 and 32 bits (`mrv32_counter.sv`). A part gets a clock only when all bits below it are 1. Before, all 64 bits of `mcycle` were clocked in every cycle.
+
+### Results
+
+After placement and clock tree, 4 ns target:
+
+| RV32IM + Zicsr | v1.91 | v1.92 |
+|---|---|---|
+| Clock, area | 234 MHz, 0.155 mm² | 234 MHz, 0.155 mm² |
+| Energy per cycle (lists, matrices, state machine) | 99, 112, 125 pJ | **90, 103, 116 pJ** |
+| Energy per CoreMark iteration | 49 µJ | **45 µJ** |
+
+- The interrupts cost no measurable clock or area. The energy comes from the counters.
+- The plain core comes out the same within the noise of the tools (241 MHz, 0.111 mm², 1% more energy per cycle), and was not routed again.
+
+### Tests
+
+Random programs run while two devices interrupt them all the time. The handler is then cut out of the log, and the rest must match Spike, which runs the same program without interrupts (`Tests/suites/irq.yaml`).
+
+---
+
 # Future Versions
 
 Future core versions will build incrementally on the current pipeline rather than replacing the architectural model wholesale.
@@ -736,7 +781,7 @@ Possible areas of evolution include:
 - a more sophisticated memory hierarchy (write-back, overlapping requests)
 - higher-throughput memory interfaces
 - more hardware performance counters
-- interrupts
+- a timer and a bus for devices
 - accelerator interfaces
 - additional ISA extensions
 

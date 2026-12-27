@@ -7,6 +7,7 @@
 //
 //   <pc> [x<rd>=<value>] [mem<size>[<addr>]=<value>]
 //   END <tohost <code> | loop | illegal | limit | hang | timeout>
+//   IRQ <cause>   an interrupt; the lines after it, up to its mret, are the handler
 //   (hang: nothing retired for HANG_CYCLES cycles)
 //
 // Plusargs: PROG=<hex> LOG=<file> MAX_INSTRS=<n> MAX_CYCLES=<n> VCD=<file>
@@ -59,7 +60,7 @@ module mrv_tb #(
   logic [ADDR_WIDTH-1:0] a_addr, b_addr;
   logic [31:0]           a_wdata, a_rdata, b_wdata, b_rdata;
   logic [3:0]            a_wstrb, b_wstrb;
-  logic                  illegal_instr, periph_valid, tohost_fired, wake;
+  logic                  illegal_instr, periph_valid, tohost_fired, wake, irq_timer, irq_external, counting;
   logic [31:0]           periph_addr, periph_wdata;
 
 `ifndef CORE_PARAMS
@@ -77,6 +78,9 @@ module mrv_tb #(
     .periph_valid(periph_valid), .periph_addr(periph_addr), .periph_wdata(periph_wdata),
 `ifdef HAS_WAKE   // v1.9 and later
     .wake(wake),
+`endif
+`ifdef HAS_IRQ    // v1.92 and later
+    .irq_timer(irq_timer), .irq_external(irq_external),
 `endif
     .illegal_instr(illegal_instr)
   );
@@ -179,7 +183,8 @@ module mrv_tb #(
 
   sim_peripherals periph (
     .clk(clk), .periph_valid(periph_valid), .periph_addr(periph_addr),
-    .periph_wdata(periph_wdata), .tohost_fired(tohost_fired), .wake(wake)
+    .periph_wdata(periph_wdata), .tohost_fired(tohost_fired), .wake(wake),
+    .irq_timer(irq_timer), .irq_external(irq_external), .counting(counting)
   );
 
   // ---------------- Core probes ----------------
@@ -295,6 +300,8 @@ module mrv_tb #(
   logic [3:0]  st_strb;
   logic        st_pending;
   integer      st_size;
+  logic        irq_entered = 0;  // an interrupt was taken, but its handler has not started
+  logic [31:0] irq_vector, irq_cause;
   integer      cycles = 0, retired = 0, idle = 0;
   logic        done = 0;
 
@@ -311,7 +318,7 @@ module mrv_tb #(
 
   always @(posedge clk) if (rst_n && !done) begin
     cycles = cycles + 1;
-    idle   = (retire || !wake) ? 0 : idle + 1;  // a running timer ends every sleep
+    idle   = (retire || counting) ? 0 : idle + 1;  // a running timer ends every sleep
 
     if (retire) begin
       retired = retired + 1;
@@ -325,6 +332,10 @@ module mrv_tb #(
           WSTRB_H: begin st_size = 2; st_data = {16'd0, st_data[15:0]}; end
           default: st_size = 4;
         endcase
+      end
+      if (irq_entered && retire_pc == irq_vector) begin
+        $fwrite(log_fd, "IRQ %08x\n", irq_cause);
+        irq_entered = 0;
       end
       $fwrite(log_fd, "%08x", retire_pc);
       if (rd_wen)     $fwrite(log_fd, " x%0d=%08x", rd_addr, rd_data);
@@ -343,6 +354,14 @@ module mrv_tb #(
     else if (idle >= HANG_CYCLES)  finish_run("hang");
     else if (cycles >= max_cycles) finish_run("timeout");
 
+`ifdef HAS_IRQ
+    // Older instructions have not retired yet, so the log gets its line with the first one of the handler
+    if (core.redirect && core.trap && core.irq_mem) begin
+      irq_entered = 1;
+      irq_vector  = core.trap_vector;
+      irq_cause   = core.trap_cause;
+    end
+`endif
     if (store_done) st_queue.push_back({core.pc_mem, store_addr, store_data, store_strb});
   end
 endmodule

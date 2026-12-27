@@ -1,12 +1,13 @@
 //==============================================================================
-// Module: mrv32_core v1.91
+// Module: mrv32_core v1.92
 //------------------------------------------------------------------------------
 // Description:
 //   In-order pipelined RV32I core. Zicsr with machine-mode traps, and M, are options.
 //
 // Architecture:
 //   - Stages: IF, ID, EX, MEM, LOAD_STAGES stages in which loads wait for their data, WB
-//   - Machine mode only, no interrupts
+//   - Machine mode only. Interrupts (with Zicsr) from a timer and one external line: a marker takes
+//     the place of the next instruction in ID and traps in MEM (see "Interrupts")
 //   - Fetch predicts branches and jumps it has seen before with a BTB (see mrv32_btb)
 //   - Optional static prediction in ID for those without an entry: JAL and backward
 //     branches are predicted taken and restart fetch right away
@@ -26,7 +27,7 @@
 //     data registers are only clocked for instructions that will use them, to save energy
 //
 // Configuration:
-//   - ZICSR = 1 adds CSRs, counters, and exceptions that jump to a handler
+//   - ZICSR = 1 adds CSRs, counters, interrupts, and exceptions that jump to a handler
 //   - ZICSR = 0 (default): no CSR unit. There is nowhere to jump to, so on any
 //     exception (including every SYSTEM instruction) the core raises illegal_instr and stays
 //     on that instruction. Nothing after it takes effect.
@@ -44,7 +45,7 @@
 //     flip-flops. 0 is for FPGAs, which have no use for that
 //
 // Author: Martim Bento
-// Date  : 26/12/2026
+// Date  : 27/12/2026
 //==============================================================================
 
 import mrv32_pkg::*;
@@ -87,7 +88,10 @@ module mrv32_core #(
     output logic [31:0] periph_addr,
     output logic [31:0] periph_wdata,
     
-    input  logic wake,         // ends wfi. In step with clk, and must stay high until the program has seen why
+    // All in step with clk, and high until the program has served the device
+    input  logic irq_timer,    // interrupts, only with Zicsr; an enabled one also ends wfi
+    input  logic irq_external,
+    input  logic wake,         // ends wfi without an interrupt
     output logic illegal_instr
 );
 
@@ -123,6 +127,7 @@ logic true_instr_valid; // the instruction in MEM completes this cycle without t
 // Prediction made for the instruction in each stage
 pred_t pred_if, pred_id, pred_id_next, pred_ex, pred_mem;
 logic btb_update, take_branch;
+logic drop;             // the branch in MEM jumps over the instruction in EX (see "Conditional skip")
 logic target_ok_mem;    // fetch went on where the branch or jump in MEM goes if taken
 logic [31:0] target_mem, pc_kept_mem;
 
@@ -135,12 +140,35 @@ mrv32_fetch #(.DEPTH(FETCH_DEPTH), .BTB_ENTRIES(BTB_ENTRIES), .BTB_LATCHES(RF_LA
                 .update_known(pred_mem.hit & pred_mem.taken & target_ok_mem),
                 .idle(fetch_idle));
 
+/** Interrupts **/
+// While one is pending (irq), instructions on their way into ID are replaced by a marker: all zeros, which
+// is an illegal instruction, and irq_id. The marker reaches MEM once everything before it has completed and
+// traps there, with the PC of the instruction it replaced. If the interrupt is gone or disabled by then,
+// that instruction is fetched again. So nothing else in the pipeline has to know about interrupts.
+logic irq, irq_id, irq_ex, irq_mem;
+logic irq_wake, irq_recheck;
+logic [31:0] irq_cause;
+
 // Stage Register between IF and ID. It holds during a load_stall, to decode the instruction again
 always_ff @(posedge clk_run) begin
     if (!rst_n || redirect)
-        {instr, iv_if_id} <= '0;
+        {instr, iv_if_id, irq_id} <= '0;
     else if (!stall && !load_stall)
-        {instr, iv_if_id} <= {instr_if, instr_valid_fetch};
+        {instr, iv_if_id, irq_id} <= {irq ? 32'd0 : instr_if, instr_valid_fetch, irq & instr_valid_fetch};
+end
+
+always_ff @(posedge clk_run) begin
+    if (!rst_n || redirect || (load_stall && !stall))
+        irq_ex <= 1'b0;
+    else if (!stall)
+        irq_ex <= irq_id;
+end
+
+always_ff @(posedge clk_run) begin
+    if (!rst_n || redirect || drop)
+        irq_mem <= 1'b0;
+    else if (!stall)
+        irq_mem <= irq_ex;
 end
 
 always_ff @(posedge clk_run) begin
@@ -382,7 +410,7 @@ assign target_ok_ex = (carry_needed == {carry_out[30:2], low_sum[2]});
 // instruction, which is in EX while the branch is in MEM. Any instruction can still be dropped
 // there: memory requests, CSR writes, divisions and jumps only happen in MEM. It must have
 // arrived, though, and fetch must not have followed a prediction made for it.
-logic skip_possible, drop;
+logic skip_possible;
 generate
 if (SKIP) begin : gen_skip
     always_ff @(posedge clk_run) begin
@@ -473,7 +501,10 @@ always_comb begin
     trap       = 1'b1;
     trap_cause = CAUSE_ILLEGAL_INSTR;
     trap_val   = 32'd0;
-    if (illegal_mem | (instr_valid_mem & csr_illegal)) begin
+    if (irq_mem) begin
+        trap       = irq;
+        trap_cause = irq_cause;
+    end else if (illegal_mem | (instr_valid_mem & csr_illegal)) begin
         trap_val = instr_mem;
     end else if (instr_valid_mem & mem_misaligned) begin
         trap_cause = mem_wen_mem ? CAUSE_STORE_MISALIGNED : CAUSE_LOAD_MISALIGNED;
@@ -502,11 +533,12 @@ assign btb_update = true_instr_valid & ((br_sel_mem != BR_NONE) | pred_mem.hit) 
 
 // Once, when the instruction leaves MEM
 assign drop            = !stall & skip_possible & take_branch;
-assign redirect        = !stall & (trap | mret_mem | (mispredict & !skip_possible));
+assign redirect        = !stall & (trap | mret_mem | irq_mem | irq_recheck | (mispredict & !skip_possible));
 assign redirect_target = trap        ? trap_vector :
                          mret_mem    ? mepc        :
                          take_branch ? target_mem  :
-                                       pc_kept_mem + 32'd4; // predicted taken, but was not
+                                       pc_kept_mem + (irq_mem ? 32'd0 : 32'd4); // predicted taken, but was not, or irq_recheck.
+                                                                                // Or an interrupt that is gone
 
 /** CSR file (MEM) **/
 logic [2:0] csr_sys_op;
@@ -516,12 +548,15 @@ generate
 if (ZICSR) begin : gen_csr
     mrv32_csr #(.RV32M(RV32M)) csr(.clk(clk_run), .rst_n(rst_n), .sys_op(csr_sys_op), .csr_wen(csr_wen_mem),
                   .csr_addr(instr_mem[31:20]), .csr_operand(alu_result_mem), .csr_rdata(csr_rdata), .csr_illegal(csr_illegal),
-                  .trap(trap), .trap_cause(trap_cause), .trap_val(trap_val), .trap_pc(pc_kept_mem), .mret(mret_mem),
+                  .trap(trap), .trap_cause(trap_cause), .trap_val(trap_val), .trap_pc(pc_kept_mem), .trap_irq(irq_mem), .mret(mret_mem),
+                  .irq_timer(irq_timer), .irq_external(irq_external), .irq(irq), .irq_cause(irq_cause), .irq_wake(irq_wake), .irq_recheck(irq_recheck),
                   .trap_vector(trap_vector), .mepc(mepc), .advance(!stall), .retire(true_instr_valid));
 end else begin : gen_no_csr
     assign csr_rdata   = 32'd0;
     assign csr_illegal = 1'b0;
     assign mepc        = 32'd0;
+    assign {irq, irq_wake, irq_recheck} = 3'b000;
+    assign irq_cause   = 32'd0;
     assign trap_vector = pc_kept_mem; // fetch the faulting instruction again: it traps forever
 end
 endgenerate
@@ -661,8 +696,8 @@ assign rs2_fwd = (alu_result_mem & {32{rs2_in_mem_ex}}) | (mw_result[1] & {32{rs
 
 /** Sleep **/
 // The clock stops once nothing needs it: older instructions have left the pipeline (loads have
-// their data), and fetch has filled its buffer. Everything then keeps its value until `wake`.
-assign wfi_wait = WFI & instr_valid_mem & (sys_op_mem == SYS_WFI) & !wake;
+// their data), and fetch has filled its buffer. Everything then keeps its value until `wake` or an interrupt.
+assign wfi_wait = WFI & instr_valid_mem & (sys_op_mem == SYS_WFI) & !wake & !irq_wake;
 
 generate
 if (WFI) begin : gen_sleep
